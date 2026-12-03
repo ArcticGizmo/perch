@@ -772,43 +772,25 @@ internal sealed class TranscriptReader
     }
 
     // An Artifact can be published anywhere in the session, so this covers the whole file — incrementally,
-    // with a substring pre-filter that skips almost every line. Each publish leaves one record whose
-    // toolUseResult.url is the hosted page; re-publishing reuses the URL, so we de-dupe by URL (last title
-    // wins) while preserving first-seen order.
+    // with substring pre-filters (in the scanner) that skip almost every line. Each publish leaves one result record
+    // carrying the hosted page's URL, in either of the shapes ArtifactResultScanner reads; re-publishing reuses the
+    // URL, so we de-dupe by URL (last title wins) while preserving first-seen order.
     private sealed class ArtifactsState
     {
         public readonly List<string> Order = new();
         public readonly Dictionary<string, string> Titles = new();
+        public readonly ArtifactResultScanner Scanner = new();
     }
 
     private static void StepArtifacts(ArtifactsState s, string line)
     {
-        // Cheap pre-filter: only the publish result records carry the artifact URL stem. Both the
-        // original scheme (claude.ai/code/artifact/{uuid}) and the current one (claude.ai/artifact/{id})
-        // share the "/artifact/" segment, so that's what we key on — the earlier "code/artifact" filter
-        // silently dropped every artifact published under the new, shorter URL.
-        if (!line.Contains("/artifact/"))
+        if (s.Scanner.Step(line) is not { } published)
             return;
 
-        try
-        {
-            var result = JsonNode.Parse(line)?["toolUseResult"];
-            var url = result?["url"]?.GetValue<string>();
-            if (!IsArtifactUrl(url))
-                return;
-
-            var title = result?["title"]?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(title))
-                title = "Untitled artifact";
-
-            if (!s.Titles.ContainsKey(url))
-                s.Order.Add(url);
-            s.Titles[url] = title.Trim();
-        }
-        catch
-        {
-            // Malformed/partial line (transcripts are appended live) — skip it.
-        }
+        var url = published.Url;
+        if (!s.Titles.ContainsKey(url))
+            s.Order.Add(url);
+        s.Titles[url] = published.Title ?? "Untitled artifact";
     }
 
     /// <summary>
