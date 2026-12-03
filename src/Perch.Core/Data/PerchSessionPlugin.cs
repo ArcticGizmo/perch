@@ -25,7 +25,7 @@ public static class PerchSessionPlugin
     /// line), so it uses no quotes or shell syntax.
     /// </summary>
     public const string SystemPromptNote =
-        "This Perch-driven session has no Artifact tool, so the perch:publish-artifact skill stands in for it. " +
+        "This Perch-driven session has no artifact publishing tool, so the perch:publish-artifact skill stands in for it. " +
         "Whenever you produce something a person will read as a finished piece (a report, summary, overview, plan, " +
         "explainer, comparison, dashboard, page or diagram), or the person mentions sharing the work or who else will " +
         "read it, asks for an artifact, artefact, page or link, or refers to an artifact made earlier, load that skill " +
@@ -71,16 +71,17 @@ public static class PerchSessionPlugin
     internal const string PublishArtifactSkill = """
         ---
         name: publish-artifact
-        description: Publishes a finished piece as a private claude.ai artifact page. This Perch-driven session has no Artifact tool, so this skill stands in for it. When your next reply would produce something a person will read as a finished piece (a report, summary, overview, plan, explainer, comparison, dashboard, page or diagram), load this skill first, before writing the file. Also load it when the person mentions sharing the work or who else will read it, asks for an artifact, artefact, page or link, or refers to an artifact made earlier. You may publish your own work without being asked, because artifacts start private to the user. Skip it when an Artifact tool is available, and for quick answers that belong in chat.
+        description: Publishes a finished piece as a private claude.ai artifact page. This Perch-driven session has no artifact publishing tool, so this skill stands in for it. When your next reply would produce something a person will read as a finished piece (a report, summary, overview, plan, explainer, comparison, dashboard, page or diagram), load this skill first, before writing the file. Also load it when the person mentions sharing the work or who else will read it, asks for an artifact, artefact, page or link, or refers to an artifact made earlier. You may publish your own work without being asked, because artifacts start private to the user. Skip it when an artifact publishing tool is available, and for quick answers that belong in chat.
         ---
 
         # Publish an artifact from a Perch session
 
-        This session runs headless under Perch, so Claude Code's `Artifact` tool isn't registered. Perch publishes for
-        you instead, through a short-lived background Claude Code session that does have it.
+        This session runs headless under Perch, so Claude Code's artifact publishing tools aren't registered. Perch
+        publishes for you instead, through a short-lived background Claude Code session that does have them.
 
-        1. **Check for the real tool first.** If `ToolSearch` with `select:Artifact` returns a schema, use the Artifact
-           tool directly and ignore the rest of this skill.
+        1. **Check for the real tools first.** If `ToolSearch` finds a publishing tool (the `claude-artifacts`
+           server's `publish_files`, or on an older Claude Code `select:Artifact`), use it directly and ignore the rest
+           of this skill.
         2. **Write the piece to a file** in the project's `artefacts/` folder (create it if missing), named in
            lowercase kebab-case with only letters, digits, `-`, `_` and `.` (no spaces or quotes), for example
            `artefacts/q3-latency-report.html`.

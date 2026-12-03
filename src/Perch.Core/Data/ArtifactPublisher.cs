@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace Perch.Data;
 
-/// <summary>A page published to claude.ai by the <c>Artifact</c> tool, as its transcript result records it.</summary>
+/// <summary>A page published to claude.ai, as its transcript result records it (see <see cref="ArtifactResultScanner"/>).
+/// <see cref="Path"/> is empty when the result doesn't name the file, as the MCP publish tools' don't.</summary>
 public sealed record PublishedArtifact(string Url, string Path, string? Title, bool Updated);
 
 /// <summary>How a background publish ended: the artifact, or why there isn't one. <see cref="BackgroundId"/> is the
@@ -12,11 +13,11 @@ public sealed record PublishedArtifact(string Url, string Path, string? Title, b
 public sealed record ArtifactPublishOutcome(PublishedArtifact? Artifact, string? Error, string? BackgroundId = null);
 
 /// <summary>
-/// Publishes a local page as a claude.ai artifact without a terminal. The <c>Artifact</c> tool isn't registered in the
-/// headless <c>claude -p</c> sessions Perch drives, but it is in a <em>background</em> session (<c>claude --bg</c>),
-/// so this starts one with <see cref="ArtifactPublish.Prompt"/> and the needed tools pre-approved (a permission prompt
-/// would stall it, with nobody to answer), maps its short id to a session id through <c>claude agents --json</c>,
-/// watches that session's transcript for the tool's structured result (<c>toolUseResult.url</c>), then stops and
+/// Publishes a local page as a claude.ai artifact without a terminal. The publishing tools aren't registered in the
+/// headless <c>claude -p</c> sessions Perch drives, but they are in a <em>background</em> session (<c>claude --bg</c>),
+/// so this starts one with <see cref="ArtifactPublish.BackgroundPrompt"/> and the needed tools pre-approved (a permission
+/// prompt would stall it, with nobody to answer), maps its short id to a session id through <c>claude agents --json</c>,
+/// watches that session's transcript for the tool's structured result (<see cref="ArtifactResultScanner"/>), then stops and
 /// removes the session. Used by the session window's "Publish as artifact" and by <c>perch artifact publish</c> (which
 /// the bundled skill calls from inside a controlled session). Never throws; every failure is an outcome.
 /// </summary>
@@ -32,6 +33,16 @@ public static class ArtifactPublisher
     [
         Control.SessionLock.OwnerEnvVar, PerchSessionPlugin.SessionEnvVar, PerchSessionPlugin.ExeEnvVar,
         "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT",
+    ];
+
+    /// <summary>The tools a publishing session may use without asking (nobody is there to answer). The built-in
+    /// <c>Artifact</c> tool up to Claude Code 2.1.332; from 2.1.334 the <c>claude-artifacts</c> MCP server, whose
+    /// instructions have the model read its <c>guide</c> before a first publish. A name the running CLI lacks is
+    /// harmless, so both sets stay.</summary>
+    internal static readonly string[] AllowedTools =
+    [
+        "ToolSearch", "Read", "Glob", "Artifact",
+        "mcp__claude-artifacts__guide", "mcp__claude-artifacts__publish_files", "mcp__claude-artifacts__publish_version",
     ];
 
     /// <summary>Publishes <paramref name="absPath"/>. With <paramref name="parentSessionId"/> (the session it's for), the
@@ -55,7 +66,7 @@ public static class ArtifactPublisher
         string? shortId;
         try
         {
-            var args = "--bg --model haiku --allowedTools=ToolSearch,Artifact,Read,Glob ";
+            var args = $"--bg --model haiku --allowedTools={string.Join(",", AllowedTools)} ";
             if (NoWorktreeSettings() is { } settings) args += $"--settings {ClaudeCli.QuotePrompt(settings)} ";
             var start = await RunClaudeAsync(cwd, configDir, args + ClaudeCli.QuotePrompt(prompt), waitForExit: false, ct);
             shortId = ParseBackgroundId(start);
@@ -225,13 +236,14 @@ public static class ArtifactPublisher
     internal static PublishedArtifact? FindPublished(string transcriptPath, string absPath)
     {
         PublishedArtifact? exact = null, any = null;
+        var scanner = new ArtifactResultScanner();
         try
         {
             using var fs = new FileStream(transcriptPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(fs);
             while (reader.ReadLine() is { } line)
             {
-                if (ParseRecord(line) is not { } a) continue;
+                if (ParseRecord(scanner, line) is not { } a) continue;
                 any = a;
                 if (SamePath(a.Path, absPath)) exact = a;
             }
@@ -241,23 +253,15 @@ public static class ArtifactPublisher
         return exact ?? any;
     }
 
-    /// <summary>The artifact one transcript line records, when it's an <c>Artifact</c> tool result with a claude.ai
-    /// URL (<c>toolUseResult.url</c>), else null.</summary>
-    internal static PublishedArtifact? ParseRecord(string line)
-    {
-        if (!line.Contains("\"toolUseResult\"", StringComparison.Ordinal) ||
-            !line.Contains("claude.ai/artifact/", StringComparison.Ordinal)) return null;
-        try
-        {
-            using var doc = JsonDocument.Parse(line);
-            if (!doc.RootElement.TryGetProperty("toolUseResult", out var r) || r.ValueKind != JsonValueKind.Object) return null;
-            if (Str(r, "url") is not { } url || !url.StartsWith("https://claude.ai/artifact/", StringComparison.Ordinal))
-                return null;
-            bool updated = r.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.True;
-            return new PublishedArtifact(url, Str(r, "path") ?? "", Str(r, "title"), updated);
-        }
-        catch (JsonException) { return null; }
-    }
+    /// <summary>The artifact one transcript line records, when it's a built-in <c>Artifact</c> tool result with a
+    /// claude.ai URL, else null. The MCP publish tools' results need the call before them: see
+    /// <see cref="ParseRecord(ArtifactResultScanner, string)"/>.</summary>
+    internal static PublishedArtifact? ParseRecord(string line) => ParseRecord(new ArtifactResultScanner(), line);
+
+    /// <summary>The artifact <paramref name="line"/> records, read with a scanner that has seen every earlier line of the
+    /// transcript. Only the current URL scheme counts: a background session can't have published under the old one.</summary>
+    internal static PublishedArtifact? ParseRecord(ArtifactResultScanner scanner, string line) =>
+        scanner.Step(line) is { } a && a.Url.StartsWith("https://claude.ai/artifact/", StringComparison.Ordinal) ? a : null;
 
     private static bool SamePath(string recorded, string absPath)
     {
