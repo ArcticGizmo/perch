@@ -77,6 +77,9 @@ public partial class LiveOverlayWindow : Window
                 if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED
                     || (msg == WM_SETTINGCHANGE && (uint)wParam == SPI_SETWORKAREA))
                     Canvas.OnDisplayChanged();
+                // explorer.exe restarted (TaskbarCreated): it forgot the docked column's edge reservation.
+                else if (PlatformServices.EdgeReservation.IsShellRestartMessage(msg))
+                    Canvas.OnShellRestarted();
                 return IntPtr.Zero;
             };
             global::Avalonia.Controls.Win32Properties.AddWndProcHookCallback(this, _wndProcHook);

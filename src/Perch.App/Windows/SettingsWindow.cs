@@ -253,6 +253,9 @@ internal sealed partial class SettingsWindow : Window
         AddPage(nav, "export",       "Export",          BuildExportPage);
         AddPage(nav, "about",        "About",           BuildAboutPage);
         AddPage(nav, "changelog",    "Changelog",       BuildChangelogPage);
+#if DEBUG
+        AddDebugPage(nav);
+#endif
 
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
         Grid.SetColumn(navHost, 0);
@@ -712,6 +715,9 @@ internal sealed partial class SettingsWindow : Window
         foreach (var (k, item) in _navItems)
         {
             bool sel = k == key;
+#if DEBUG
+            if (k == DebugKey) { StyleDebugNavItem(item, sel); continue; }
+#endif
             item.Background = sel ? Palette.ButtonBgBrush : NavBg;
             item.Foreground = sel ? Palette.TitleBrush : Palette.MutedBrush;
             item.BorderBrush = sel ? Palette.AccentBrush : Brushes.Transparent;
