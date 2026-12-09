@@ -26,6 +26,7 @@ internal static class RoostBench
             .UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .WithInterFont()
+            .WithEmojiFallback()
             .SetupWithoutStarting();
 
         var now = Clock.Now;

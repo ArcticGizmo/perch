@@ -9,6 +9,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.24] - 2026-12-09
+
+- Emoji in PR checks and titles render in colour
+- 🧪 is a test tube again (it was a small green radiator)
+
+---
+
 ## [v0.6.23] - 2026-12-09
 
 - Docked column takes its space back after explorer.exe restarts (explorer forgets; Perch doesn't)
