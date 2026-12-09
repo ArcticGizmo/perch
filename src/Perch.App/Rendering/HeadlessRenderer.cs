@@ -54,6 +54,7 @@ internal static class HeadlessRenderer
             .UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .WithInterFont()
+            .WithEmojiFallback()
             .SetupWithoutStarting();
 
         // Render under the requested theme (default Midnight). Palette drives every owner-drawn surface.

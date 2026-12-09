@@ -42,6 +42,7 @@ internal static class ResumeBench
             .UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .WithInterFont()
+            .WithEmojiFallback()
             .SetupWithoutStarting();
 
         const string cwd = @"C:\src\perch";

@@ -527,5 +527,6 @@ internal static class Program
             .WithDeveloperTools()
 #endif
             .WithInterFont()
+            .WithEmojiFallback()
             .LogToTrace();
 }
