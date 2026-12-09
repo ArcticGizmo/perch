@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- About shows your OS, architecture and update channel
+
 ---
 
 ## [v0.6.25] - 2026-12-09

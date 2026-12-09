@@ -1,5 +1,6 @@
 ﻿using Perch.Data;
 using Velopack;
+using Velopack.Locators;
 using Velopack.Sources;
 
 namespace Perch.Avalonia.Services;
@@ -62,6 +63,29 @@ internal static class InstallChannel
         InstallChannelKind.Unpackaged => "This build isn't installed, so update checks are disabled.",
         _                             => "Perch checks for updates in the background and applies new versions on the next launch.",
     };
+
+    /// <summary>
+    /// The Velopack channel this copy was packed on, and so the feed it updates from: <c>win</c> (x64),
+    /// <c>win-arm64</c>, <c>osx</c>. Read from the install's own package manifest (<c>sq.version</c>) through
+    /// Velopack's locator. Null for a dev run, or if the locator can't say.
+    /// </summary>
+    public static string? UpdateChannel => DetectedChannel.Value;
+
+    private static readonly Lazy<string?> DetectedChannel = new(() =>
+    {
+        if (Kind == InstallChannelKind.Unpackaged) return null;
+        try { return VelopackLocator.IsCurrentSet ? VelopackLocator.Current.Channel : null; }
+        catch { return null; }
+    });
+
+    /// <summary>The "what am I running" line for Settings → About, e.g. <c>Windows ARM64 · win-arm64 channel</c>
+    /// (see <see cref="BuildIdentity"/>).</summary>
+    public static string Identity => BuildIdentity.Describe(Kind switch
+    {
+        InstallChannelKind.Setup => BuildInstall.Installed,
+        InstallChannelKind.Portable => BuildInstall.Portable,
+        _ => BuildInstall.NotInstalled,
+    }, UpdateChannel);
 
     /// <summary>
     /// The Velopack channel of this machine's native build when this copy runs emulated (an x64 Perch on ARM64
