@@ -9,6 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.26] - 2026-12-09
+
+- About shows your OS, architecture and update channel (no more reading sq.version by hand)
+
+---
+
 ## [v0.6.25] - 2026-12-09
 
 - Native ARM64 build for Windows on ARM (emulation was doing its best)

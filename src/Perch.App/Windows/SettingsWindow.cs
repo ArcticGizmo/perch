@@ -2476,10 +2476,15 @@ internal sealed partial class SettingsWindow : Window
             header.Children.Add(new Image { Source = bmp, Width = 32, Height = 32, VerticalAlignment = VerticalAlignment.Center });
         }
         catch { }
-        header.Children.Add(new TextBlock
+        // Name and version, then what this build is: OS, architecture (emulation included), install type and update
+        // channel (InstallChannel.Identity). Selectable, so it can be pasted into a bug report.
+        var nameAndBuild = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        nameAndBuild.Children.Add(new TextBlock { Text = $"Perch\nv{AppInfo.Version}", Foreground = Palette.FgBrush });
+        nameAndBuild.Children.Add(new SelectableTextBlock
         {
-            Text = $"Perch\nv{AppInfo.Version}", Foreground = Palette.FgBrush, VerticalAlignment = VerticalAlignment.Center,
+            Text = InstallChannel.Identity, Foreground = Palette.MutedBrush, FontSize = 12, Margin = new Thickness(0, 2, 0, 0),
         });
+        header.Children.Add(nameAndBuild);
         page.Children.Add(header);
 
         var star = SettingsUi.StarOnGitHub();
