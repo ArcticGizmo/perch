@@ -116,6 +116,39 @@ $rel = [pscustomobject]@{
 Check 'resolves a present asset' ((Get-AssetUrl -Release $rel -Name 'Perch-win-Setup.exe') -eq 'https://example/setup')
 CheckThrows 'explains a release with no SHA256SUMS.txt' { Get-AssetUrl -Release $rel -Name 'SHA256SUMS.txt' } 'has no SHA256SUMS.txt asset'
 
+Write-Host "`n=== Architecture detection ===" -ForegroundColor Cyan
+# The machine-wide registry value wins. The first two rows are measured on an ARM64 laptop: an x64-emulated
+# PowerShell sees AMD64 in its own environment while the registry still says ARM64. Detection that trusted the
+# process would install the x64 build there.
+Check 'ARM64 registry value wins over an emulated x64 process' ((ConvertTo-PerchArch -Machine 'ARM64' -Wow64 '' -Process 'AMD64') -eq 'arm64')
+Check 'native ARM64 PowerShell' ((ConvertTo-PerchArch -Machine 'ARM64' -Wow64 '' -Process 'ARM64') -eq 'arm64')
+Check 'x64 machine' ((ConvertTo-PerchArch -Machine 'AMD64' -Wow64 '' -Process 'AMD64') -eq 'x64')
+Check '32-bit PowerShell on ARM64, registry unreadable, uses PROCESSOR_ARCHITEW6432' ((ConvertTo-PerchArch -Machine '' -Wow64 'ARM64' -Process 'x86') -eq 'arm64')
+Check 'registry unreadable falls back to the process' ((ConvertTo-PerchArch -Machine $null -Wow64 $null -Process 'ARM64') -eq 'arm64')
+Check 'nothing known defaults to x64' ((ConvertTo-PerchArch -Machine '' -Wow64 '' -Process '') -eq 'x64')
+$hostArch = Get-NativeArch
+Check "Get-NativeArch on this host returns a shipped build ($hostArch)" ($hostArch -in 'x64', 'arm64')
+
+Write-Host "`n=== Resolve-TargetArch ===" -ForegroundColor Cyan
+Check 'no request takes the native arch (arm64)' ((Resolve-TargetArch -Requested '' -Native 'arm64') -eq 'arm64')
+Check 'no request takes the native arch (x64)' ((Resolve-TargetArch -Requested $null -Native 'x64') -eq 'x64')
+Check 'x64 can be forced on ARM64 (emulation)' ((Resolve-TargetArch -Requested 'x64' -Native 'arm64') -eq 'x64')
+Check 'case and AMD64 alias are accepted' ((Resolve-TargetArch -Requested ' AMD64 ' -Native 'arm64') -eq 'x64')
+Check 'arm64 on ARM64' ((Resolve-TargetArch -Requested 'ARM64' -Native 'arm64') -eq 'arm64')
+CheckThrows 'refuses arm64 on an x64 machine' { Resolve-TargetArch -Requested 'arm64' -Native 'x64' } 'only runs on ARM64'
+CheckThrows 'refuses an unknown arch' { Resolve-TargetArch -Requested 'x86' -Native 'x64' } "Unknown architecture 'x86'"
+
+Write-Host "`n=== Select-SetupAsset ===" -ForegroundColor Cyan
+$both = [pscustomobject]@{ tag_name = 'v2'; assets = @(
+        [pscustomobject]@{ name = 'Perch-win-Setup.exe' }, [pscustomobject]@{ name = 'Perch-win-arm64-Setup.exe' }) }
+$x64Only = [pscustomobject]@{ tag_name = 'v1'; assets = @([pscustomobject]@{ name = 'Perch-win-Setup.exe' }) }
+$pick = Select-SetupAsset -Release $both -Arch 'arm64'
+Check 'ARM64 picks the ARM64 installer' ($pick.Name -eq 'Perch-win-arm64-Setup.exe' -and $pick.Arch -eq 'arm64')
+$pick = Select-SetupAsset -Release $both -Arch 'x64'
+Check 'x64 keeps the original installer name' ($pick.Name -eq 'Perch-win-Setup.exe' -and $pick.Arch -eq 'x64')
+$pick = Select-SetupAsset -Release $x64Only -Arch 'arm64'
+Check 'ARM64 on a pre-ARM64 release falls back to x64 and says so' ($pick.Name -eq 'Perch-win-Setup.exe' -and $pick.Arch -eq 'x64')
+
 Write-Host "`n=== Save-File + verification (real HTTP, real artifact) ===" -ForegroundColor Cyan
 # Pick the largest file in releases\ so the chunked read loop and the progress throttle actually run.
 $payload = Get-ChildItem -File (Join-Path $root 'releases') -ErrorAction SilentlyContinue |
@@ -189,14 +222,17 @@ else {
 
 Write-Host "`n=== The real manifest publish.bat writes ===" -ForegroundColor Cyan
 $localSums = Join-Path $root 'releases\SHA256SUMS.txt'
-$localSetup = Join-Path $root 'releases\Perch-win-Setup.exe'
-if (-not (Test-Path -LiteralPath $localSums) -or -not (Test-Path -LiteralPath $localSetup)) {
-    Write-Host '  SKIP  no local SHA256SUMS.txt + Perch-win-Setup.exe - run publish.bat to cover this.' -ForegroundColor Yellow
+$localSetups = @(@('Perch-win-Setup.exe', 'Perch-win-arm64-Setup.exe') |
+    Where-Object { Test-Path -LiteralPath (Join-Path $root "releases\$_") })
+if (-not (Test-Path -LiteralPath $localSums) -or $localSetups.Count -eq 0) {
+    Write-Host '  SKIP  no local SHA256SUMS.txt + Setup.exe - run publish.bat to cover this.' -ForegroundColor Yellow
 }
 else {
-    $want = Get-ExpectedHash -Sums (Get-Content -LiteralPath $localSums -Raw) -Name 'Perch-win-Setup.exe' -Tag 'local'
-    Check 'install.ps1 would accept the locally packed installer' `
-    ($want -eq (Get-FileHash -LiteralPath $localSetup -Algorithm SHA256).Hash)
+    foreach ($setupName in $localSetups) {
+        $want = Get-ExpectedHash -Sums (Get-Content -LiteralPath $localSums -Raw) -Name $setupName -Tag 'local'
+        Check "install.ps1 would accept the locally packed $setupName" `
+        ($want -eq (Get-FileHash -LiteralPath (Join-Path $root "releases\$setupName") -Algorithm SHA256).Hash)
+    }
     $raw = [System.IO.File]::ReadAllBytes($localSums)
     Check 'manifest is LF-only (so sha256sum -c accepts it)' (($raw -contains 13) -eq $false)
     Check 'manifest has no BOM' ($raw[0] -ne 0xEF)

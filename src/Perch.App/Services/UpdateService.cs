@@ -233,37 +233,9 @@ internal sealed class UpdateService
                 return;
             }
 
-            // The toast still matters when the overlay is down to its edge strip, where the progress strip
-            // has nowhere to show.
             string version = update.TargetFullRelease.Version.ToString();
-            _notifications.ShowInfo("Perch — Updating", $"Downloading v{version}…", ToastLevel.Info);
-
-            string downloading = $"Downloading v{version}…";
-            Report(new UpdateProgress(downloading, 0));
-            // Velopack reports from a worker thread, and many times per percent; a post that lands after the
-            // download finished must not drag the strip back from "Installing".
-            bool downloadDone = false;
-            int lastPercent = 0;
-            await mgr.DownloadUpdatesAsync(update, pct => Dispatcher.UIThread.Post(() =>
-            {
-                if (downloadDone || pct == lastPercent) return;
-                lastPercent = pct;
-                Report(new UpdateProgress(downloading, Math.Clamp(pct, 0, 100)));
-            }));
-            downloadDone = true;
-
-            Report(new UpdateProgress($"Installing v{version} — Perch will restart", null));
-
-            // Clear the persisted record now the process is about to be replaced, so the next startup
-            // re-detects any version drift from scratch. A failed download above leaves it in place.
-            _settings.PendingUpdateVersion = null;
-            _settings.Save();
-
-            closeWindows();
-            // ApplyUpdatesAndRestart blocks the UI thread until the process exits, so give the overlay a
-            // moment to paint the "Installing" stage first.
-            await Task.Delay(300);
-            mgr.ApplyUpdatesAndRestart(update); // exits the process
+            await DownloadAndRestartAsync(mgr, update, $"Downloading v{version}…",
+                $"Installing v{version} — Perch will restart", closeWindows);
         }
         catch (Exception ex)
         {
@@ -276,5 +248,93 @@ internal sealed class UpdateService
             _inProgress = false;
             Report(null);
         }
+    }
+
+    /// <summary>True when this is an emulated build with a native one to move to (an x64 Perch installed on
+    /// ARM64 Windows), so Settings → About offers <see cref="SwitchToNativeBuild"/>.</summary>
+    public static bool CanSwitchToNativeBuild => InstallChannel.NativeSwitchChannel is not null;
+
+    /// <summary>
+    /// Moves this install to the native build's update channel (x64 → <c>win-arm64</c>): downloads the newest
+    /// release on that channel and restarts into it. From then on the install follows the ARM64 channel, because
+    /// the channel an install updates from is the one recorded in its current package. Usually that release is the
+    /// same version as this one, a "lateral move" Velopack allows when an explicit channel is given and
+    /// downgrades are allowed (<see cref="UpdateInfo.IsDowngrade"/>). It refuses an ARM64 build *older* than
+    /// what's running (the ARM64 leg of a release failed, say) rather than quietly downgrade.
+    /// </summary>
+    public async void SwitchToNativeBuild(Action closeWindows)
+    {
+        if (_inProgress || InstallChannel.NativeSwitchChannel is not { } channel) return;
+        _inProgress = true;
+        Report(new UpdateProgress("Looking for the native ARM64 build…", null));
+        try
+        {
+            var mgr = InstallChannel.CreateManager(new UpdateOptions { ExplicitChannel = channel, AllowVersionDowngrade = true });
+            var update = await mgr.CheckForUpdatesAsync();
+            if (update == null)
+            {
+                _notifications.ShowInfo("Perch — No ARM64 build yet",
+                    "The latest release has no native ARM64 build. Try again after the next release.", ToastLevel.Info);
+                return;
+            }
+
+            var target = update.TargetFullRelease.Version;
+            if (mgr.CurrentVersion is { } current && target < current)
+            {
+                _notifications.ShowInfo("Perch — ARM64 build is older",
+                    $"The newest ARM64 build is v{target}, older than this v{current}. Try again after the next release.",
+                    ToastLevel.Info);
+                return;
+            }
+
+            // Any pending x64 update is moot: the ARM64 install checks its own channel on its first start.
+            await DownloadAndRestartAsync(mgr, update, $"Downloading the ARM64 build (v{target})…",
+                "Switching to the ARM64 build — Perch will restart", closeWindows);
+        }
+        catch (Exception ex)
+        {
+            _notifications.ShowInfo("Perch — Couldn't switch to the ARM64 build", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _inProgress = false;
+            Report(null);
+        }
+    }
+
+    // The tail every update shares: download with progress, clear the pending record, close windows, apply and
+    // restart (which exits the process). Throws on a failed download, leaving the pending record in place.
+    private async Task DownloadAndRestartAsync(UpdateManager mgr, UpdateInfo update, string downloading,
+        string installing, Action closeWindows)
+    {
+        // The toast still matters when the overlay is down to its edge strip, where the progress strip has
+        // nowhere to show.
+        _notifications.ShowInfo("Perch — Updating", downloading, ToastLevel.Info);
+
+        Report(new UpdateProgress(downloading, 0));
+        // Velopack reports from a worker thread, and many times per percent; a post that lands after the
+        // download finished must not drag the strip back from "Installing".
+        bool downloadDone = false;
+        int lastPercent = 0;
+        await mgr.DownloadUpdatesAsync(update, pct => Dispatcher.UIThread.Post(() =>
+        {
+            if (downloadDone || pct == lastPercent) return;
+            lastPercent = pct;
+            Report(new UpdateProgress(downloading, Math.Clamp(pct, 0, 100)));
+        }));
+        downloadDone = true;
+
+        Report(new UpdateProgress(installing, null));
+
+        // Clear the persisted record now the process is about to be replaced, so the next startup re-detects
+        // any version drift from scratch. A failed download above leaves it in place.
+        _settings.PendingUpdateVersion = null;
+        _settings.Save();
+
+        closeWindows();
+        // ApplyUpdatesAndRestart blocks the UI thread until the process exits, so give the overlay a moment to
+        // paint the "Installing" stage first.
+        await Task.Delay(300);
+        mgr.ApplyUpdatesAndRestart(update); // exits the process
     }
 }

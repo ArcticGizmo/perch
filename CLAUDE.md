@@ -38,7 +38,8 @@ Multi-project solution (`perch.slnx`); the projects live under `src/`:
 - `tools/IconGen` — regenerates the raster icons from `perch.svg` (`tools/gen-icons.ps1`/`.cmd`), writing
   `src/Perch.App/Assets/icon.{png,ico}` and `landing-icon.png`.
 - `install.ps1` — the Windows one-liner installer (`irm …/install.ps1 | iex`), served straight from
-  `raw.githubusercontent.com` on `main`. It resolves a release, verifies `Perch-win-Setup.exe` against the
+  `raw.githubusercontent.com` on `main`. It resolves a release, picks the installer for the machine's
+  architecture (`Perch-win-arm64-Setup.exe` on ARM64, else `Perch-win-Setup.exe`), verifies it against the
   release's `SHA256SUMS.txt`, and runs it — so every install ends up an ordinary Velopack install that
   self-updates. Tested by `tools/test-install.ps1`; see `docs/distribution-plan.md`.
 
@@ -56,8 +57,14 @@ Multi-project solution (`perch.slnx`); the projects live under `src/`:
   (Windows) or `dotnet run --project src/Perch.App -- render <outDir>` (macOS) dumps every owner-drawn
   surface to PNG at 1× and 1.5× via `HeadlessRenderer` — the standing way to eyeball UI changes without a
   display. Use it when touching any owner-drawn control.
-- Release artifacts: Velopack (`vpk`) via `publish.bat`, or the `v*`-tag GitHub Actions workflow
-  (`.github/workflows/release.yml`) — see `README.md`. Bump `<Version>` in
+- Release artifacts: Velopack (`vpk`) via `publish.bat [version] [x64|arm64]`, or the `v*`-tag GitHub Actions
+  workflow (`.github/workflows/release.yml`) — see `README.md`. Windows ships **two builds**: x64 on Velopack's
+  default `win` channel (`Perch-win-Setup.exe`, `releases.win.json`) and native ARM64 on the `win-arm64` channel
+  (`Perch-win-arm64-Setup.exe`, `releases.win-arm64.json`). Anything that names a Windows release asset must
+  handle both. To tell the *machine's* architecture from an emulated process, read the registry's
+  `PROCESSOR_ARCHITECTURE` (see `install.ps1`'s `Get-NativeArch`), not the process environment. (Inside the app,
+  .NET 10's `RuntimeInformation.OSArchitecture` is right even when emulated: see `Perch.Data.NativeBuild`.) To
+  test an update or the ARM64 switch before release, set `PERCH_UPDATE_SOURCE` to a local `releases\` folder. Bump `<Version>` in
   `src/Perch.App/Perch.App.csproj`.
 
 **Warnings are errors.** `Directory.Build.props` at the root sets `TreatWarningsAsErrors` for every project

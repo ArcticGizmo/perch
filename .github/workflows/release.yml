@@ -11,12 +11,28 @@ on:
 permissions:
   contents: read
 
-# Two build jobs (Windows + macOS) each produce artifacts but do NOT touch the GitHub Release. The final
-# `release` job `needs` both, so it runs only when both builds succeed - a failure on either platform means
-# no release is published (rather than a half-populated one). Re-running the failed job re-gates it.
+# Three builds (Windows x64, Windows ARM64, macOS) each produce artifacts but do NOT touch the GitHub Release.
+# The final `release` job `needs` all of them, so it runs only when every build succeeds - a failure on any
+# platform means no release is published (rather than a half-populated one). Re-running the failed job re-gates it.
 jobs:
   build-windows:
-    runs-on: windows-latest
+    # One leg per Windows architecture, each on a runner of that architecture, so the NativeAOT perch-hook and
+    # perch.com compile natively rather than relying on a cross-linker. windows-11-arm is GitHub's hosted ARM64
+    # runner (free for public repositories). The x64 leg packs on Velopack's default "win" channel, exactly as
+    # before, so its asset names (Perch-win-Setup.exe, RELEASES, releases.win.json) and every existing install's
+    # update feed are unchanged. The ARM64 leg packs on "win-arm64": Perch-win-arm64-Setup.exe,
+    # releases.win-arm64.json, ... - an ARM64 install's updater follows that channel on its own.
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            pack-args: ''
+          - arch: arm64
+            runner: windows-11-arm
+            pack-args: '--runtime win-arm64 --channel win-arm64'
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,31 +75,31 @@ jobs:
         # tray's whole life, and the Velopack package is a zip anyway (44 vs 46 MB zipped). See PF11 in
         # docs/perf-review-2026-11.md. Keep publish.bat in step.
         run: |
-          dotnet publish src/Perch.App/Perch.App.csproj -c Release -f net10.0-windows10.0.19041.0 -r win-x64 --self-contained true `
+          dotnet publish src/Perch.App/Perch.App.csproj -c Release -f net10.0-windows10.0.19041.0 -r win-${{ matrix.arch }} --self-contained true `
             -p:PublishSingleFile=true `
             -p:DebugType=embedded `
             -p:Version=${{ steps.version.outputs.VERSION }} `
             -o publish/
 
       # perch-hook is the self-managed Claude Code hook binary. Publish it into the SAME dir as perch.exe
-      # so Velopack packs the two together (windows-latest ships the required C++ build tools for AOT).
+      # so Velopack packs the two together (both runner images ship the C++ build tools NativeAOT links with).
       - name: Publish perch-hook (NativeAOT)
-        run: dotnet publish src/Perch.Hook/Perch.Hook.csproj -c Release -r win-x64 -p:Version=${{ steps.version.outputs.VERSION }} -o publish/
+        run: dotnet publish src/Perch.Hook/Perch.Hook.csproj -c Release -r win-${{ matrix.arch }} -p:Version=${{ steps.version.outputs.VERSION }} -o publish/
 
       # perch.com is the console front door for perch.exe (cmd/PowerShell resolve `perch` to it and wait, so CLI
       # output lands before the prompt). The project renames its binary to perch.com on publish.
       - name: Publish perch.com (NativeAOT)
-        run: dotnet publish src/Perch.Cli/Perch.Cli.csproj -c Release -r win-x64 -p:Version=${{ steps.version.outputs.VERSION }} -o publish/
+        run: dotnet publish src/Perch.Cli/Perch.Cli.csproj -c Release -r win-${{ matrix.arch }} -p:Version=${{ steps.version.outputs.VERSION }} -o publish/
 
       - name: Pack with Velopack
-        run: dotnet vpk pack --packId Perch --packTitle "Perch" --packVersion ${{ steps.version.outputs.VERSION }} --packDir publish/ --mainExe perch.exe --outputDir releases/
+        run: dotnet vpk pack --packId Perch --packTitle "Perch" --packVersion ${{ steps.version.outputs.VERSION }} --packDir publish/ --mainExe perch.exe --outputDir releases/ ${{ matrix.pack-args }}
 
-      # Everything in releases/: Perch-win-Setup.exe (what install.ps1 downloads and verifies), the Velopack
-      # update feed the in-app updater reads (nupkg + RELEASES + releases.win.json), and the portable .zip.
+      # Everything in releases/: the Setup.exe (what install.ps1 downloads and verifies), the Velopack update
+      # feed the in-app updater reads (nupkg + RELEASES + releases.<channel>.json), and the portable .zip.
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-release
+          name: windows-${{ matrix.arch }}-release
           path: releases/
           if-no-files-found: error
 
@@ -171,12 +187,15 @@ jobs:
             mv "$f" "$dest"
           done < <(find artifacts -type f | LC_ALL=C sort)
 
-          # install.ps1 resolves this asset by name from the release metadata; a release without it can't be
-          # installed by the one-liner, so fail here rather than shipping a broken install path.
-          if [ ! -f dist/Perch-win-Setup.exe ]; then
-            echo "::error::Perch-win-Setup.exe is missing - install.ps1 depends on it."
-            exit 1
-          fi
+          # install.ps1 resolves these assets by name from the release metadata (the ARM64 one on ARM64 Windows);
+          # a release without one can't be installed by the one-liner on that architecture, so fail here rather
+          # than shipping a broken install path.
+          for setup in Perch-win-Setup.exe Perch-win-arm64-Setup.exe; do
+            if [ ! -f "dist/$setup" ]; then
+              echo "::error::$setup is missing - install.ps1 depends on it."
+              exit 1
+            fi
+          done
 
           # Generated outside dist/ and moved in, so the manifest can never race its own glob.
           ( cd dist && LC_ALL=C sha256sum -- * > ../SHA256SUMS.txt )

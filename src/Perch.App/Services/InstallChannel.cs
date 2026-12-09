@@ -64,11 +64,24 @@ internal static class InstallChannel
     };
 
     /// <summary>
-    /// A fresh <see cref="UpdateManager"/> over the GitHub release feed. Constructing one is cheap and does
-    /// no I/O — the network only happens on the check/download calls — so every caller here builds its own
-    /// rather than sharing mutable state.
+    /// The Velopack channel of this machine's native build when this copy runs emulated (an x64 Perch on ARM64
+    /// Windows) and can apply updates itself, else null. Non-null is what offers "Switch to the ARM64 build". A
+    /// portable copy can't switch itself, any more than it can update.
     /// </summary>
-    public static UpdateManager CreateManager() => new(new GithubSource(AppInfo.RepoUrl, null, false));
+    public static string? NativeSwitchChannel => SelfUpdates ? NativeBuild.SwitchChannel() : null;
+
+    /// <summary>
+    /// A fresh <see cref="UpdateManager"/> over the GitHub release feed, or over the local folder
+    /// <see cref="DebugSwitches.UpdateSourceVar"/> names when that's set (for testing an update before release).
+    /// Constructing one is cheap and does no I/O — the network only happens on the check/download calls — so
+    /// every caller here builds its own rather than sharing mutable state. <paramref name="options"/> null keeps
+    /// the install's own channel.
+    /// </summary>
+    public static UpdateManager CreateManager(UpdateOptions? options = null) =>
+        new(DebugSwitches.UpdateSourceDir is { } dir
+                ? new SimpleFileSource(new DirectoryInfo(dir))
+                : new GithubSource(AppInfo.RepoUrl, null, false),
+            options);
 
     private static InstallChannelKind Detect()
     {

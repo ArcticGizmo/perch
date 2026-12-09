@@ -92,6 +92,15 @@ public partial class App
         updater.PerformUpdate(CloseAuxWindows);
     }
 
+    /// <summary>Settings → About's "Switch to the ARM64 build": an update onto the native build's channel, with
+    /// the same stop-the-turns confirmation and restart as <see cref="StartUpdate"/>.</summary>
+    private async void StartNativeBuildSwitch(Window? requester = null)
+    {
+        if (_updateService is not { Progress: null } updater || !UpdateService.CanSwitchToNativeBuild) return;
+        if (!await ConfirmStopTurnsAsync("Switching to the ARM64 build", "Switch now", requester)) return;
+        updater.SwitchToNativeBuild(CloseAuxWindows);
+    }
+
     /// <summary>The overlay's "Exit Perch" and the tray's Exit.</summary>
     private async void RequestExit()
     {

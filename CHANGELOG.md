@@ -9,6 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.25] - 2026-12-09
+
+- Native ARM64 build for Windows on ARM (emulation was doing its best)
+- The one-liner installs the right build for your PC
+- Switch an x64 install to ARM64 from Settings → About
+
+---
+
 ## [v0.6.24] - 2026-12-09
 
 - Emoji in PR checks and titles render in colour

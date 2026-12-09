@@ -130,9 +130,10 @@ That's the whole install. No admin rights (it lands in `%LocalAppData%\Perch\`),
 normal uninstaller in Settings → Apps, and Perch starts in the tray when it's done. Every update after this
 is in-app: right-click the tray icon → **Check for Updates…**.
 
-What the script does, in order: resolves the latest release, fetches `SHA256SUMS.txt` and
-`Perch-win-Setup.exe`, **checks the installer against the manifest and deletes it rather than run it on any
-mismatch**, then hands off to the installer. It's [`install.ps1`](install.ps1) in this repo — read it before
+What the script does, in order: resolves the latest release, picks the installer for your machine
+(`Perch-win-arm64-Setup.exe` on ARM64 Windows, `Perch-win-Setup.exe` on x64), fetches it and `SHA256SUMS.txt`,
+**checks the installer against the manifest and deletes it rather than run it on any mismatch**, then hands off
+to the installer. It's [`install.ps1`](install.ps1) in this repo — read it before
 piping it into your shell, the same as you should with any installer.
 
 Pin a version instead of taking the latest:
@@ -141,13 +142,19 @@ Pin a version instead of taking the latest:
 $env:PERCH_VERSION = '0.2.34'; irm https://raw.githubusercontent.com/ArcticGizmo/perch/main/install.ps1 | iex
 ```
 
+On ARM64 Windows you get a native ARM64 build. Releases from before the ARM64 build only have the x64 one,
+which the script installs (it runs under emulation) and tells you so. To install the x64 build on an ARM64
+machine anyway, set `$env:PERCH_ARCH = 'x64'` first. An x64 copy already installed on an ARM64 machine stays x64
+through updates until you switch it: Perch's Settings → About → **Switch to the ARM64 build** downloads the native
+build and restarts into it, and it updates as ARM64 from then on.
+
 Because PowerShell rather than a browser does the downloading, nothing is tagged with the mark-of-the-web —
 so this route never hits the **"Windows protected your PC"** SmartScreen wall.
 
 ### Windows — installer by hand
 
-Prefer to click things: download `Perch-win-Setup.exe` from the
-[latest release](https://github.com/ArcticGizmo/perch/releases/latest) and run it. Identical install,
+Prefer to click things: download `Perch-win-Setup.exe` (or `Perch-win-arm64-Setup.exe` for ARM64 Windows)
+from the [latest release](https://github.com/ArcticGizmo/perch/releases/latest) and run it. Identical install,
 identical self-updates.
 
 A browser download *is* tagged with the mark-of-the-web, so SmartScreen shows the blue **"Windows protected
@@ -203,7 +210,7 @@ depends on the channel:
 
 | Installed with | How it updates |
 | --- | --- |
-| `install.ps1`, `Perch-win-Setup.exe`, or the `.dmg` | Right-click the tray icon → **Check for Updates…**. Perch downloads the release and restarts itself. |
+| `install.ps1`, `Perch-win-Setup.exe` / `Perch-win-arm64-Setup.exe`, or the `.dmg` | Right-click the tray icon → **Check for Updates…**. Perch downloads the release and restarts itself. |
 | Portable zip | Download the new release and replace the folder. |
 
 The one-liner is only a verified download-and-run wrapper around the installer, so an install through it is
@@ -224,7 +231,7 @@ Releases are created by pushing a version tag. GitHub Actions handles the build 
    git tag v0.2.0
    git push origin v0.2.0
    ```
-4. GitHub Actions builds and packs both platforms, then the `release` job flattens every artifact into one
+4. GitHub Actions builds and packs Windows x64, Windows ARM64 and macOS, then the `release` job flattens every artifact into one
    directory, writes `SHA256SUMS.txt` over it, and uploads the lot to the release page
 
 Teammates can then use **Check for Updates...** in the tray to get the new version.
@@ -238,9 +245,10 @@ build job — so it can't drift from what users download. It's plain `sha256sum`
 Two guards run before it's written, because [`install.ps1`](install.ps1) depends on the result and a silently
 wrong manifest is worse than a failed release:
 
-- a duplicate asset basename across the Windows and macOS jobs fails the release rather than publishing one
-  of two different files under one name;
-- a missing `Perch-win-Setup.exe` fails the release, since the one-liner resolves that asset by name.
+- a duplicate asset basename across the build jobs fails the release rather than publishing one of two
+  different files under one name;
+- a missing `Perch-win-Setup.exe` or `Perch-win-arm64-Setup.exe` fails the release, since the one-liner
+  resolves those assets by name.
 
 `install.ps1` refuses to install a release that has no `SHA256SUMS.txt` — which includes every release
 published before this was added, so pinning `$env:PERCH_VERSION` to an old version won't work. If you ever
@@ -259,7 +267,8 @@ The `vpk` CLI is a local tool pinned in `.config/dotnet-tools.json`, and both sc
 (`dotnet tool restore`), so there's nothing to install globally:
 
 ```
-publish.bat        # Windows: Perch-win-Setup.exe + SHA256SUMS.txt
+publish.bat        # Windows x64: Perch-win-Setup.exe + SHA256SUMS.txt
+publish.bat arm64  # Windows ARM64: Perch-win-arm64-Setup.exe (+ SHA256SUMS.txt over everything in releases\)
 ./publish-mac.sh   # macOS (Apple Silicon): unsigned Perch.app + .dmg
 ```
 

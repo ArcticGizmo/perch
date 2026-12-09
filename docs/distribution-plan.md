@@ -7,7 +7,8 @@
 >
 > **Done:** `install.ps1` at the repo root, run as
 > `irm https://raw.githubusercontent.com/ArcticGizmo/perch/main/install.ps1 | iex`. It resolves a release
-> through the GitHub API, downloads `SHA256SUMS.txt` + `Perch-win-Setup.exe`, verifies the installer's
+> through the GitHub API, downloads `SHA256SUMS.txt` + the installer for the machine's architecture
+> (`Perch-win-Setup.exe`, or `Perch-win-arm64-Setup.exe` on ARM64 Windows - see *Windows on ARM64* below), verifies the installer's
 > SHA-256 and deletes it on any mismatch, then runs it. `release.yml`'s `release` job generates
 > `SHA256SUMS.txt` over the exact flattened artifact set it uploads. Because PowerShell (not a browser) does
 > the downloading, nothing is mark-of-the-web tagged, so SmartScreen never fires — and because the payload
@@ -209,10 +210,11 @@ format, so `sha256sum -c SHA256SUMS.txt` validates it as-is.
 
 Two guards fail the release rather than publish a subtly wrong manifest:
 
-- a duplicate basename across the Windows and macOS artifact sets (they're currently distinct — Velopack
-  channel-suffixes the macOS nupkg, e.g. `Perch-1.2.3-osx-full.nupkg` — but nothing enforced that before);
-- a missing `Perch-win-Setup.exe`, since `install.ps1` resolves that asset by name and a release without it
-  is uninstallable by the one-liner.
+- a duplicate basename across the Windows x64, Windows ARM64 and macOS artifact sets (they're currently
+  distinct — Velopack channel-suffixes every non-default channel, e.g. `Perch-1.2.3-osx-full.nupkg` and
+  `Perch-1.2.3-win-arm64-full.nupkg` — but nothing enforced that before);
+- a missing `Perch-win-Setup.exe` or `Perch-win-arm64-Setup.exe`, since `install.ps1` resolves those assets by
+  name and a release without one is uninstallable by the one-liner on that architecture.
 
 `publish.bat` writes the same manifest for local packs, so a hand-uploaded release still ships checksums.
 
@@ -259,8 +261,8 @@ Channel-by-channel ownership — note every live row says the same thing, which 
 
 | Channel | Install shape | Who updates |
 | --- | --- | --- |
-| `install.ps1` | verifies, then runs `Perch-win-Setup.exe` | Velopack in-app |
-| `Perch-win-Setup.exe` by hand | Velopack, `%LocalAppData%\Perch\` | Velopack in-app |
+| `install.ps1` | verifies, then runs `Perch-win-Setup.exe` (`Perch-win-arm64-Setup.exe` on ARM64) | Velopack in-app |
+| `Perch-win-Setup.exe` / `Perch-win-arm64-Setup.exe` by hand | Velopack, `%LocalAppData%\Perch\` | Velopack in-app |
 | WinGet (planned) | `Perch-win-Setup.exe` | Velopack in-app |
 | npm (planned) | hands off to `Perch-win-Setup.exe` | Velopack in-app |
 | Portable zip | extracted by hand | the user, by replacing it |
@@ -269,6 +271,54 @@ Channel-by-channel ownership — note every live row says the same thing, which 
 hooks correctly.
 
 ---
+
+## Windows on ARM64 — **implemented** (2026-12-09)
+
+Perch used to ship x64 only, so an ARM64 laptop ran it under Prism emulation. Nothing in the code was
+x64-specific: every native dependency (SkiaSharp, HarfBuzzSharp, Avalonia's ANGLE build) ships `win-arm64`
+binaries, and a `-r win-arm64` publish ran natively on an ARM64 laptop (`--version`, and `render` painting all
+369 surfaces). So ARM64 is just a second Windows build:
+
+- **Velopack channel `win-arm64`.** The ARM64 build is packed with `--runtime win-arm64 --channel win-arm64`, which
+  suffixes every asset: `Perch-win-arm64-Setup.exe`, `Perch-<v>-win-arm64-full.nupkg`, `RELEASES-win-arm64`,
+  `releases.win-arm64.json`, `assets.win-arm64.json`, `Perch-win-arm64-Portable.zip`. The x64 build stays on the
+  default `win` channel with its original names, so no existing install or older `install.ps1` sees a change.
+  `UpdateManager` is built with no explicit channel, so each install follows the channel recorded in its own
+  package (`sq.version`). An ARM64 install updates from `releases.win-arm64.json` with no code change.
+- **`release.yml`** runs `build-windows` as a matrix: x64 on `windows-latest`, ARM64 on `windows-11-arm` (GitHub's
+  hosted ARM64 runner, free for public repositories), so the NativeAOT `perch-hook` and `perch.com` link natively.
+  `ci.yml` has a `windows-arm64` job on the same runner (tests + the three ARM64 publishes + a smoke run), so a
+  broken ARM64 toolchain shows up on a PR rather than on a release tag. The `release` job requires both Setup
+  assets.
+- **`publish.bat [version] [x64|arm64]`** packs either architecture locally. Each architecture publishes into its own
+  emptied `publish\win-<arch>\`, so one build can't leak into the other's package. Both land in `releases\` side
+  by side.
+- **`install.ps1` detection.** The trap is that everything describing the *current process* says x64 when that
+  process is emulated. Measured on an ARM64 laptop: Windows PowerShell 5.1 started from an x64 parent (Git Bash,
+  an x64 terminal) reports `PROCESSOR_ARCHITECTURE=AMD64` with no `PROCESSOR_ARCHITEW6432`, and .NET Framework's
+  `RuntimeInformation.OSArchitecture` says `X64`. The old warning (`$env:PROCESSOR_ARCHITECTURE -eq 'ARM64'`)
+  missed exactly that case. `Get-NativeArch` reads the machine-wide `PROCESSOR_ARCHITECTURE` from
+  `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment` instead. It's native from any process, and
+  HKLM\SYSTEM isn't redirected. It falls back to `PROCESSOR_ARCHITEW6432`, then `PROCESSOR_ARCHITECTURE`. No
+  `IsWow64Process2` P/Invoke, which would need `Add-Type` (a csc.exe compile on 5.1). `-Arch` /
+  `$env:PERCH_ARCH` overrides it (x64 on ARM64 is allowed and runs emulated; arm64 on x64 is refused). A release
+  without the ARM64 installer (a pinned older version) falls back to x64 with a warning.
+- **Existing x64 installs on ARM64: the in-app switch.** Velopack never changes an install's channel by itself, so
+  an x64 copy on an ARM64 PC keeps updating to x64. Settings → About offers **Switch to the ARM64 build** when
+  `Perch.Data.NativeBuild.SwitchChannel()` says this process is x64 on ARM64 Windows (and the install
+  self-updates). .NET 10's `RuntimeInformation.OSArchitecture` reports `Arm64` from an emulated x64 process
+  (measured), so no interop is needed. `UpdateService.SwitchToNativeBuild` runs one update with
+  `UpdateOptions { ExplicitChannel = "win-arm64", AllowVersionDowngrade = true }`. Usually the target is the same
+  version, which Velopack treats as a lateral move (`UpdateInfo.IsDowngrade`). An ARM64 build *older* than the
+  running one is refused, and so is a release with no ARM64 build. After the restart, the install's own package
+  records `win-arm64`, so every later update stays ARM64. The alternative is uninstall + rerun the one-liner.
+  Avoid that if you can: the uninstall clears `%LocalAppData%\Perch`, which also holds PR-session clones and
+  scratch folders.
+- **Testing an update before it's released: `PERCH_UPDATE_SOURCE`.** Set it to an absolute local folder (a
+  `publish.bat` `releases\`), and `InstallChannel.CreateManager` reads packages from there
+  (`SimpleFileSource`) instead of GitHub. Only an existing absolute local folder counts (no URL, no UNC share),
+  and the tray menu and Settings → About both show a warning while it's set
+  (`DebugSwitches.UpdateSourceWarning`).
 
 ## Rejected options
 

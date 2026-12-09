@@ -8,7 +8,7 @@ how you installed Perch:
 
 | Installed with | How it updates |
 | --- | --- |
-| The PowerShell one-liner, `Perch-win-Setup.exe`, or the macOS `.dmg` | Right-click the tray icon → **Check for Updates…**. Perch downloads the release and restarts itself. |
+| The PowerShell one-liner, `Perch-win-Setup.exe` / `Perch-win-arm64-Setup.exe`, or the macOS `.dmg` | Right-click the tray icon → **Check for Updates…**. Perch downloads the release and restarts itself. |
 | The portable zip | Download the new release and replace the folder. |
 
 The one-liner only downloads, verifies and runs the normal installer, so a copy installed that way updates
