@@ -27,6 +27,16 @@ Background is in [`distribution-plan.md`](distribution-plan.md#windows-on-arm64-
 - .NET 10 `RuntimeInformation.OSArchitecture` from a self-contained x64 process on this ARM64 laptop: `Arm64`
   (process `X64`), which is what `NativeBuild.SwitchChannel()` relies on.
 
+- **The switch button, end to end (2026-12-09, 13:37–13:39).** Installed x64 0.6.25-test.1 over the real 0.6.24
+  with `PERCH_UPDATE_SOURCE` set, then clicked Settings → About → Switch to the ARM64 build. Velopack's
+  `velopack_Perch.log` shows `Package version 0.6.25-test.1 applied successfully` and a relaunch. Afterwards
+  `sq.version` says `win-arm64` / `win-arm64`, and `perch.exe`, `perch-hook.exe` and `perch.com` in `current\` are
+  all `0xAA64`. The relaunched Perch's first check read `releases.win-arm64.json` ("No updates, remote version
+  (0.6.25-test.1) is not newer"), so it now follows the ARM64 channel. Restarted without the variable, it checked
+  GitHub. Every release lacked `releases.win-arm64.json` and was skipped ("No remote full releases found"): no
+  update and no error. So before the first ARM64 release, the button on an x64 install reports "No ARM64 build
+  yet".
+
 Locally, `perch-hook` and `perch.com` used the non-AOT fallback (no C++ ARM64 linker on the laptop), so the
 NativeAOT ARM64 link has only been exercised in CI.
 
@@ -118,7 +128,11 @@ That's fine for this.)
 
 ### Install the x64 test build, with the test feed set
 
-In PowerShell, from the repo root. Exit Perch first (tray → Exit):
+In PowerShell, from the repo root. Exit Perch first (tray → Exit). Velopack's Setup then asks whether to
+**overwrite the existing installation: answer Yes**. (Answering No logs "user cancelled overwrite" and changes
+nothing.) Note what an overwrite install does: Setup renames the whole `%LocalAppData%\Perch` folder aside,
+installs fresh, then deletes the old one. Anything else Perch keeps there goes with it, including the clones and
+scratch folders it made for PR sessions. Check that folder before you start.
 
 ```powershell
 $env:PERCH_UPDATE_SOURCE = "$PWD\releases"
