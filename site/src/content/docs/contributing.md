@@ -8,7 +8,7 @@ Perch is a .NET 10 app with an [Avalonia](https://avaloniaui.net/) UI. The code 
 
 ## Build and run
 
-You need the .NET 10 SDK.
+You need the .NET 11 SDK or newer. The projects target `net10.0`, so you also need the .NET 10 runtime.
 
 ```sh
 dotnet build perch.slnx

@@ -331,6 +331,20 @@ public sealed partial class OverlayCanvas
         _dockDisplayDebounce.Start();
     }
 
+    /// <summary>The OS shell restarted (wired by the Windows head on explorer's <c>TaskbarCreated</c>
+    /// broadcast). Explorer keeps the appbar list in-process, so a crash or restart drops our edge reservation
+    /// and maximized windows start covering the column. Re-reserve now, then once more after a short delay:
+    /// the new explorer is still laying out its taskbar and work area when it broadcasts, and the display
+    /// debounce won't re-reserve for it, because the work-area width it moves is left out of the
+    /// signature on purpose. Re-reserving is idempotent, so the second pass is harmless. No-op unless docked.</summary>
+    public void OnShellRestarted()
+    {
+        if (!_docked) return;
+        ApplyDockedGeometry();
+        BringWindowToTop();
+        DispatcherTimer.RunOnce(() => { if (_docked) ApplyDockedGeometry(); }, TimeSpan.FromSeconds(2));
+    }
+
     // A one-shot timer: ~500ms after the last display/work-area message it re-derives the docked geometry iff
     // the live OS signature changed, then stops. Re-applying only on a real change keeps it loop-safe — the
     // signature excludes the horizontal work area our own reservation moves.

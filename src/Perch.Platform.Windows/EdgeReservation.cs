@@ -14,6 +14,14 @@ namespace Perch.Platform.Windows;
 /// <para>This MVP does not yet subscribe to the <c>ABN_*</c> notifications (a stray taskbar move won't be
 /// auto-followed until Perch re-asserts on the next screen change); the callback message is registered but
 /// left unhandled. Every call is best-effort and never throws.</para>
+///
+/// <para><b>Explorer restarts.</b> The appbar list lives inside explorer.exe, so a crash or restart forgets
+/// every registration without telling anyone. The new desktop gets its full work area back and maximized
+/// windows slide under the column, which is now just a topmost window. Two things recover it:
+/// <see cref="Reserve"/> sends <c>ABM_NEW</c> every time (a no-op that returns FALSE while still registered,
+/// a fresh registration once explorer has forgotten us), and <see cref="IsShellRestartMessage"/> recognises
+/// the <c>TaskbarCreated</c> broadcast a new explorer sends to every top-level window, so the app knows when
+/// to call <see cref="Reserve"/> again. Tray icons recover the same way.</para>
 /// </summary>
 public sealed class EdgeReservation : IEdgeReservation
 {
@@ -48,7 +56,23 @@ public sealed class EdgeReservation : IEdgeReservation
     [DllImport("shell32.dll")]
     private static extern UIntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
 
-    // The handle the appbar is currently registered against; Zero when nothing is reserved.
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessageW(string lpString);
+
+    // The message id explorer broadcasts to every top-level window once a new taskbar exists (after a crash or
+    // restart). Registered messages share one system-wide id per name, so this matches what explorer sends.
+    // Zero if registration failed, which IsShellRestartMessage treats as "never".
+    private static readonly uint s_taskbarCreated = RegisterTaskbarCreated();
+
+    private static uint RegisterTaskbarCreated()
+    {
+        try { return RegisterWindowMessageW("TaskbarCreated"); }
+        catch { return 0; }
+    }
+
+    // The handle the appbar was last registered against; Zero when nothing is reserved. It records what we
+    // asked for, not what explorer remembers: after an explorer restart it is stale, which is why Reserve
+    // re-sends ABM_NEW regardless.
     private IntPtr _registered;
 
     /// <summary>Windows has the AppBar API, so Docked mode is offered here.</summary>
@@ -72,11 +96,12 @@ public sealed class EdgeReservation : IEdgeReservation
                 uEdge = ToEdge(edge),
             };
 
-            if (_registered == IntPtr.Zero)
-            {
-                SHAppBarMessage(ABM_NEW, ref abd);
-                _registered = handle;
-            }
+            // ABM_NEW on every call. While explorer still knows this window it returns FALSE and changes
+            // nothing. If explorer has restarted since and forgotten it, this registers it again; otherwise
+            // the QUERYPOS/SETPOS below would go to an appbar explorer doesn't have, and do nothing. It costs
+            // one message to the shell, and Reserve only runs when the column's geometry changes.
+            SHAppBarMessage(ABM_NEW, ref abd);
+            _registered = handle;
 
             // Propose the full-edge strip, let the shell nudge it around other appbars, then re-pin our
             // thickness on the edge-perpendicular axis and commit.
@@ -98,6 +123,57 @@ public sealed class EdgeReservation : IEdgeReservation
         }
         catch { /* best-effort */ }
         finally { _registered = IntPtr.Zero; }
+    }
+
+    public bool IsShellRestartMessage(uint windowMessage) =>
+        s_taskbarCreated != 0 && windowMessage == s_taskbarCreated;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    // The taskbar's window class. Its process is the explorer that owns the desktop and the appbar list.
+    private const string TrayClass = "Shell_TrayWnd";
+
+    /// <summary>Ends the explorer.exe that owns the taskbar (only that one: folder windows can live in other
+    /// explorer processes, and those are left alone), as a crash would. Windows normally starts a new shell by
+    /// itself (Winlogon's <c>AutoRestartShell</c>). If no taskbar is back after a few seconds, this starts
+    /// explorer.exe. It doesn't start one sooner, because a second explorer started while a shell exists just
+    /// opens a File Explorer window. Runs on a worker thread and never throws.</summary>
+    public void RestartShell() => Task.Run(() =>
+    {
+        try
+        {
+            IntPtr tray = FindWindowW(TrayClass, null);
+            if (tray == IntPtr.Zero) { StartExplorer(); return; }   // no shell at all: just start one
+            GetWindowThreadProcessId(tray, out uint pid);
+            if (pid == 0) return;
+
+            using (var shell = System.Diagnostics.Process.GetProcessById((int)pid))
+            {
+                shell.Kill();
+                shell.WaitForExit(5000);
+            }
+
+            // Wait for Windows to bring the shell back. Its taskbar appearing is the same moment explorer
+            // broadcasts TaskbarCreated.
+            var deadline = DateTime.UtcNow.AddSeconds(8);
+            while (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(250);
+                if (FindWindowW(TrayClass, null) != IntPtr.Zero) return;
+            }
+            StartExplorer();
+        }
+        catch { /* debug aid: best-effort */ }
+    });
+
+    private static void StartExplorer()
+    {
+        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false });
     }
 
     private static uint ToEdge(ReservedEdge edge) => edge switch

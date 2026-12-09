@@ -1630,9 +1630,41 @@ internal static class HeadlessRenderer
             }
         }
 
+#if DEBUG
+        RenderSettingsDebugPage(outDir);
+#endif
+
         Console.WriteLine($"Rendered PNGs to {Path.GetFullPath(outDir)}");
         return 0;
     }
+
+#if DEBUG
+    // The real Settings window opened on its Debug page (debug builds only): the warning-tinted nav entry at
+    // the bottom of the nav, selected, and the page's actions. Then on About, to show the entry's resting
+    // tint. Nothing here is clicked.
+    private static void RenderSettingsDebugPage(string outDir)
+    {
+        try
+        {
+            var usage = new Services.UsageMonitorHost(_ => { }, PlatformServices.ClaudeCredentials);
+            var w = new Windows.SettingsWindow(new AppSettings(), usage, new Windows.SettingsHooks(), new NoIconProvider());
+            w.Show();
+            foreach (var (page, file) in new[] { ("debug", "settings_debug_1x.png"), ("about", "settings_debug_unselected_1x.png") })
+            {
+                w.NavigateTo(page);
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                if (w.CaptureRenderedFrame() is { } frame)
+                {
+                    using var fs = File.Create(Path.Combine(outDir, file));
+                    frame.Save(fs);
+                }
+            }
+            w.Close();
+        }
+        catch (Exception ex) { Console.Error.WriteLine($"settings_debug render failed: {ex}"); }
+    }
+#endif
 
     private static Control SampleSettingsPage()
     {

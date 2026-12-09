@@ -24,4 +24,8 @@ public sealed class EdgeReservation : IEdgeReservation
                         int monitorX, int monitorY, int monitorW, int monitorH) { }
 
     public void Release() { }
+
+    public bool IsShellRestartMessage(uint windowMessage) => false;
+
+    public void RestartShell() { }
 }

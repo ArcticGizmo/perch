@@ -35,4 +35,18 @@ public interface IEdgeReservation
     /// <summary>Releases the reservation, restoring the desktop work area. Safe to call when nothing is
     /// reserved. (Windows also auto-releases when the window handle is destroyed, so a crash self-heals.)</summary>
     void Release();
+
+    /// <summary>Whether <paramref name="windowMessage"/>, delivered to a top-level window, means the OS shell
+    /// that holds the reservation has restarted, so the reservation is gone and must be made again with
+    /// <see cref="Reserve"/>. On Windows this is the <c>TaskbarCreated</c> broadcast: explorer.exe keeps the
+    /// appbar list in its own process, so when it crashes or restarts every appbar is forgotten without notice.
+    /// Always false where there is no such shell.</summary>
+    bool IsShellRestartMessage(uint windowMessage);
+
+    /// <summary>Debug aid: restarts the OS shell that holds the reservation, so the recovery after
+    /// <see cref="IsShellRestartMessage"/> can be tested on demand. Windows: ends the explorer.exe that owns
+    /// the desktop and starts a new one if Windows hasn't within a few seconds. Returns at once (the work
+    /// runs in the background), never throws, and does nothing where there is no such shell. Only debug
+    /// builds offer it.</summary>
+    void RestartShell();
 }

@@ -9,6 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.23] - 2026-12-09
+
+- Docked column takes its space back after explorer.exe restarts (explorer forgets; Perch doesn't)
+
+---
+
 ## [v0.6.22] - 2026-12-03
 
 - Artifact glyph is back for Claude Code 2.1.334 (it moved the furniture)

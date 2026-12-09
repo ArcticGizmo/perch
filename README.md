@@ -277,7 +277,7 @@ stock `swift`/`sips` from the Xcode Command Line Tools).
 
 ## Development
 
-Requirements: .NET 10 SDK
+Requirements: .NET 11 SDK or newer (the projects target `net10.0`, so the .NET 10 runtime too)
 
 ```
 dotnet run --project src/Perch.App
