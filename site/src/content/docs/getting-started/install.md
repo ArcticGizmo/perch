@@ -18,9 +18,11 @@ update after this happens in the app: right-click the tray icon → **Check for 
 What the script does, in order:
 
 1. Resolves the latest release.
-2. Downloads `SHA256SUMS.txt` and `Perch-win-Setup.exe`.
-3. **Checks the installer against the manifest, and deletes it rather than run it on any mismatch.**
-4. Runs the installer.
+2. Picks the installer for your machine: `Perch-win-arm64-Setup.exe` on ARM64 Windows, `Perch-win-Setup.exe`
+   on x64.
+3. Downloads it and `SHA256SUMS.txt`.
+4. **Checks the installer against the manifest, and deletes it rather than run it on any mismatch.**
+5. Runs the installer.
 
 The script is [`install.ps1`](https://github.com/ArcticGizmo/perch/blob/main/install.ps1) in the repo. Read it
 before piping it into your shell, as you should with any installer.
@@ -31,13 +33,22 @@ To install a specific version instead of the latest:
 $env:PERCH_VERSION = '0.5.38'; irm https://raw.githubusercontent.com/ArcticGizmo/perch/main/install.ps1 | iex
 ```
 
+On ARM64 Windows (Snapdragon laptops, for example) you get a native ARM64 build. A release from before the
+ARM64 build only has the x64 one; the script installs that instead, which runs under emulation, and says so. To
+install the x64 build on an ARM64 machine anyway, set `$env:PERCH_ARCH = 'x64'` before running the one-liner.
+
+An x64 copy already installed on an ARM64 machine stays x64 through updates. To switch to native ARM64,
+uninstall it under **Settings → Apps** and run the one-liner again. Your settings are in `%AppData%\Perch`,
+which the uninstaller leaves alone. It clears `%LocalAppData%\Perch`: the app, its caches, and the clones and
+scratch folders Perch made for PR sessions. Push or copy anything you want to keep from those first.
+
 Because PowerShell does the download rather than a browser, nothing gets the mark-of-the-web, so this route
 never shows the **"Windows protected your PC"** SmartScreen warning.
 
 ### Installing by hand
 
-If you'd rather click: download `Perch-win-Setup.exe` from the
-[latest release](https://github.com/ArcticGizmo/perch/releases/latest) and run it. You get the same install and
+If you'd rather click: download `Perch-win-Setup.exe` (or `Perch-win-arm64-Setup.exe` for ARM64 Windows) from
+the [latest release](https://github.com/ArcticGizmo/perch/releases/latest) and run it. You get the same install and
 the same self-updates.
 
 A browser download *is* tagged with the mark-of-the-web, so SmartScreen shows the blue **"Windows protected

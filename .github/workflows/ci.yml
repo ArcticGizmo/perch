@@ -6,6 +6,9 @@ name: CI
 #   windows - the whole solution (both app heads, the hook, the platform projects), the .NET suite, and
 #             tools/test-install.ps1 (the installer tests; its download/verify checks skip without a local
 #             releases\ folder, and nothing in it touches the network).
+#   windows-arm64 - the .NET suite on a native ARM64 runner, plus win-arm64 publishes of the app, perch-hook
+#             and perch.com (NativeAOT), so the toolchain the release's ARM64 leg depends on is proven on the
+#             PR rather than first found broken by a release tag.
 #   macos   - the cross-platform app head (the macOS port) and the .NET suite, which is meant to be portable.
 #
 # Pull requests only (opened, new commits, reopened); a plain branch push doesn't run it. workflow_dispatch runs it
@@ -92,6 +95,53 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-windows
+          path: TestResults/
+          if-no-files-found: ignore
+
+  windows-arm64:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # GitHub's hosted ARM64 Windows runner (free for public repositories); the release's ARM64 leg uses it too.
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Test (.NET)
+        run: dotnet test tests/Perch.Tests/Perch.Tests.csproj -c Release --blame-hang-timeout 10m --logger "trx;LogFileName=results.trx" --results-directory TestResults
+
+      # The same publishes release.yml runs for its ARM64 leg (minus Velopack packing). perch-hook and perch.com
+      # are NativeAOT, so these fail here if the runner image loses its ARM64 C++ linker.
+      - name: Publish (win-arm64)
+        run: |
+          dotnet publish src/Perch.App/Perch.App.csproj -c Release -f net10.0-windows10.0.19041.0 -r win-arm64 --self-contained true -p:PublishSingleFile=true -p:DebugType=embedded -o publish/
+          dotnet publish src/Perch.Hook/Perch.Hook.csproj -c Release -r win-arm64 -o publish/
+          dotnet publish src/Perch.Cli/Perch.Cli.csproj -c Release -r win-arm64 -o publish/
+
+      # Runs the published ARM64 binary: perch.exe answers --version, and render paints every owner-drawn surface
+      # through the ARM64 Skia/HarfBuzz/ANGLE natives.
+      - name: Smoke-run the ARM64 build
+        run: |
+          ./publish/perch.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "perch.exe --version exited $LASTEXITCODE" }
+          ./publish/perch.exe render render-out | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "perch.exe render exited $LASTEXITCODE" }
+          $n = @(Get-ChildItem render-out -Filter *.png).Count
+          if ($n -eq 0) { throw 'render produced no images' }
+          "rendered $n images"
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-windows-arm64
           path: TestResults/
           if-no-files-found: ignore
 

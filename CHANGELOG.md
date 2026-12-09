@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Native ARM64 build for Windows on ARM (no more emulation; the one-liner picks it for you)
+
 ---
 
 ## [v0.6.24] - 2026-12-09
