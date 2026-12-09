@@ -130,11 +130,38 @@ cp "$ICNS" "$stage/.VolumeIcon.icns"
 # can't be styled after the fact, which is why the old drag-install window was just a naked folder.
 rw="$WORK/perch-rw.dmg"
 rm -f "$rw" "$dmg"
+
+# hdiutil on a hosted macOS runner fails now and then with "Resource busy" (or "Resource temporarily
+# unavailable") because something else on the machine - a security scan, Spotlight, a previous image still
+# settling - briefly holds the disk-image machinery. It failed the v0.6.26 release at the `create` below. The
+# fault is transient, so retry those two errors with a growing pause (5s, 10s, ... about 75s in all) and fail
+# at once on anything else. Every call here is safe to repeat: create/convert pass -ov, and attach of an
+# unattached image has nothing to undo. Prints hdiutil's output (stdout + stderr) on success, for callers that
+# parse it.
+hdiutil_retry() {
+    local attempt out
+    for attempt in 1 2 3 4 5 6; do
+        if out="$(hdiutil "$@" 2>&1)"; then
+            printf '%s\n' "$out"
+            return 0
+        fi
+        case "$out" in
+            *"Resource busy"*|*"Resource temporarily unavailable"*) ;;
+            *) printf '%s\n' "$out" >&2; return 1 ;;
+        esac
+        if [ "$attempt" -eq 6 ]; then break; fi
+        echo "hdiutil $1: resource busy (attempt $attempt of 6), retrying in $((attempt * 5))s ..." >&2
+        sleep $((attempt * 5))
+    done
+    printf '%s\n' "$out" >&2
+    return 1
+}
+
 hdiutil detach "/Volumes/$VOL" >/dev/null 2>&1 || true   # clear a stale mount from an aborted run
-hdiutil create -volname "$VOL" -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$rw" >/dev/null
+hdiutil_retry create -volname "$VOL" -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$rw" >/dev/null
 
 echo "Styling DMG window ..."
-dev="$(hdiutil attach -readwrite -noverify -noautoopen "$rw" | grep -Eo '/dev/disk[0-9]+' | head -1)"
+dev="$(hdiutil_retry attach -readwrite -noverify -noautoopen "$rw" | grep -Eo '/dev/disk[0-9]+' | head -1)"
 vol="/Volumes/$VOL"
 
 # Best-effort Finder styling: on a headless/locked session the AppleScript can fail - the DMG is still a
@@ -179,7 +206,7 @@ for i in 1 2 3 4 5; do
     if [ "$i" -eq 5 ]; then hdiutil detach "$dev" -force && break; exit 1; fi
     sleep 2
 done
-hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg" >/dev/null
+hdiutil_retry convert "$rw" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg" >/dev/null
 
 echo
 echo "Release artifacts ready in: $OUT_DIR/"
