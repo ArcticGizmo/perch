@@ -125,14 +125,16 @@ jobs:
           dotnet publish src/Perch.Hook/Perch.Hook.csproj -c Release -r win-arm64 -o publish/
           dotnet publish src/Perch.Cli/Perch.Cli.csproj -c Release -r win-arm64 -o publish/
 
-      # Runs the published ARM64 binary: perch.exe answers --version, and render paints every owner-drawn surface
-      # through the ARM64 Skia/HarfBuzz/ANGLE natives.
+      # Runs the published ARM64 build: --version, then render paints every owner-drawn surface through the ARM64
+      # Skia/HarfBuzz/ANGLE natives. Through perch.com, not perch.exe: perch.exe is GUI-subsystem, so PowerShell
+      # neither waits for it nor sets $LASTEXITCODE. The console shim waits and passes the exit code back, and this
+      # exercises the shim's own ARM64 build too.
       - name: Smoke-run the ARM64 build
         run: |
-          ./publish/perch.exe --version
-          if ($LASTEXITCODE -ne 0) { throw "perch.exe --version exited $LASTEXITCODE" }
-          ./publish/perch.exe render render-out | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "perch.exe render exited $LASTEXITCODE" }
+          ./publish/perch.com --version
+          if ($LASTEXITCODE -ne 0) { throw "perch.com --version exited $LASTEXITCODE" }
+          ./publish/perch.com render render-out | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "perch.com render exited $LASTEXITCODE" }
           $n = @(Get-ChildItem render-out -Filter *.png).Count
           if ($n -eq 0) { throw 'render produced no images' }
           "rendered $n images"
