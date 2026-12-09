@@ -102,6 +102,10 @@ internal sealed class SettingsHooks
     /// <summary>Download and apply the pending update, then restart.</summary>
     public Action? PerformUpdate;
 
+    /// <summary>Move an emulated install (x64 on ARM64 Windows) to the native build's update channel, then
+    /// restart into it. Offered only when <see cref="Perch.Avalonia.Services.UpdateService.CanSwitchToNativeBuild"/>.</summary>
+    public Action? SwitchToNativeBuild;
+
     public Action? OpenStats;
     public Action? OpenFlightPath;
     public Action? OpenAchievements;
@@ -178,6 +182,7 @@ internal sealed partial class SettingsWindow : Window
     private TextBlock? _updateStatus;
     private Button? _updateNowBtn;
     private Button? _checkUpdatesBtn;
+    private Button? _nativeBuildBtn;
     private bool _updateAvailable;
     private string? _updateVersion;
     private UpdateProgress? _updateProgress;
@@ -2512,6 +2517,25 @@ internal sealed partial class SettingsWindow : Window
         }
         page.Children.Add(buttons);
 
+        // An x64 install on ARM64 Windows runs under emulation and, left alone, keeps updating to x64. Offer the
+        // one-time move to the native build's channel (UpdateService.SwitchToNativeBuild).
+        if (UpdateService.CanSwitchToNativeBuild)
+        {
+            page.Children.Add(SettingsUi.BodyText(
+                "This PC is ARM64, but this copy of Perch is the x64 build, running under emulation. Switch to the " +
+                "native ARM64 build: Perch downloads it, restarts into it, and updates as ARM64 from then on. Your " +
+                "settings stay as they are."));
+            var nativeRow = SettingsUi.ButtonRow();
+            _nativeBuildBtn = SettingsUi.FlatButton("Switch to the ARM64 build");
+            _nativeBuildBtn.Click += (_, _) => _hooks.SwitchToNativeBuild?.Invoke();
+            nativeRow.Children.Add(_nativeBuildBtn);
+            page.Children.Add(nativeRow);
+        }
+
+        // A test update feed must be obvious wherever updates are offered (see DebugSwitches.UpdateSourceVar).
+        if (DebugSwitches.UpdateSourceWarning is { } feedWarning)
+            page.Children.Add(SettingsUi.BodyText("⚠ " + feedWarning));
+
 #if DEBUG
         var simRow = SettingsUi.ButtonRow();
         var simBtn = SettingsUi.FlatButton("Simulate an update");
@@ -2561,6 +2585,7 @@ internal sealed partial class SettingsWindow : Window
             _updateNowBtn.IsEnabled = idle;
         }
         if (_checkUpdatesBtn is not null) _checkUpdatesBtn.IsEnabled = idle;
+        if (_nativeBuildBtn is not null) _nativeBuildBtn.IsEnabled = idle;
     }
 
     private Control LinkRow(string text, string url)

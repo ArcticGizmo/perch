@@ -62,7 +62,9 @@ Multi-project solution (`perch.slnx`); the projects live under `src/`:
   default `win` channel (`Perch-win-Setup.exe`, `releases.win.json`) and native ARM64 on the `win-arm64` channel
   (`Perch-win-arm64-Setup.exe`, `releases.win-arm64.json`). Anything that names a Windows release asset must
   handle both. To tell the *machine's* architecture from an emulated process, read the registry's
-  `PROCESSOR_ARCHITECTURE` (see `install.ps1`'s `Get-NativeArch`), not the process environment. Bump `<Version>` in
+  `PROCESSOR_ARCHITECTURE` (see `install.ps1`'s `Get-NativeArch`), not the process environment. (Inside the app,
+  .NET 10's `RuntimeInformation.OSArchitecture` is right even when emulated: see `Perch.Data.NativeBuild`.) To
+  test an update or the ARM64 switch before release, set `PERCH_UPDATE_SOURCE` to a local `releases\` folder. Bump `<Version>` in
   `src/Perch.App/Perch.App.csproj`.
 
 **Warnings are errors.** `Directory.Build.props` at the root sets `TreatWarningsAsErrors` for every project

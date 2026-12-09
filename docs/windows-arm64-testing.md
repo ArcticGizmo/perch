@@ -19,6 +19,14 @@ Background is in [`distribution-plan.md`](distribution-plan.md#windows-on-arm64-
 - `Get-NativeArch` returns `arm64` from an x64-emulated Windows PowerShell 5.1 (process sees `AMD64`) and from
   native pwsh 7 (process sees `ARM64`).
 
+- The in-app switch's update check: an `UpdateManager` with Velopack's `TestVelopackLocator` pretending to be an
+  installed x64 0.6.24 on channel `win`, against a local feed holding 0.6.24 for both channels. Results: its own
+  channel gives no update. `ExplicitChannel = "win-arm64"` alone gives no update. Adding
+  `AllowVersionDowngrade = true` (what `SwitchToNativeBuild` passes) gives `0.6.24`,
+  `Perch-0.6.24-win-arm64-full.nupkg`, `IsDowngrade = True`. So the same-version lateral move is offered.
+- .NET 10 `RuntimeInformation.OSArchitecture` from a self-contained x64 process on this ARM64 laptop: `Arm64`
+  (process `X64`), which is what `NativeBuild.SwitchChannel()` relies on.
+
 Locally, `perch-hook` and `perch.com` used the non-AOT fallback (no C++ ARM64 linker on the laptop), so the
 NativeAOT ARM64 link has only been exercised in CI.
 
@@ -84,3 +92,84 @@ After the release *following* the first ARM64 one, on the ARM64 install: tray �
 
 On an x64 machine with an existing install: **Check for Updates…** picks up the new release as before, and
 `sq.version` still says `<channel>win</channel>`.
+
+## The in-app switch: Settings → About → "Switch to the ARM64 build"
+
+The button appears only in an **installed x64 copy running on ARM64 Windows**. A `dotnet run` dev build isn't
+installed, and an ARM64 build isn't emulated, so neither shows it. Testing it therefore means installing a test x64
+build over your real install, then switching it to ARM64 from a local feed. `PERCH_UPDATE_SOURCE` makes the
+updater read a local `releases\` folder instead of GitHub.
+
+**Side effects on your real setup:** the test build replaces your installed Perch (settings in `%AppData%\Perch`
+are untouched), and its hook installer re-points Claude Code's hooks at the test build's `perch-hook` (the same as
+any update does). Use a **prerelease version** such as `0.6.25-test.1`. It sorts *below* `0.6.25`, so the real
+release still updates over it afterwards.
+
+### Build both packages
+
+```bat
+publish.bat 0.6.25-test.1
+publish.bat 0.6.25-test.1 arm64
+```
+
+`releases\` now holds `Perch-win-Setup.exe` plus the x64 feed, and the ARM64 set (`releases.win-arm64.json`,
+`Perch-0.6.25-test.1-win-arm64-full.nupkg`, ...). (Locally `perch-hook`/`perch.com` fall back to non-AOT builds.
+That's fine for this.)
+
+### Install the x64 test build, with the test feed set
+
+In PowerShell, from the repo root. Exit Perch first (tray → Exit):
+
+```powershell
+$env:PERCH_UPDATE_SOURCE = "$PWD\releases"
+.\releases\Perch-win-Setup.exe
+```
+
+Setup inherits the variable and so does the Perch it launches. A restart through the updater passes it on too.
+(A Perch started later from the Start Menu won't have it. If you need that, use
+`[Environment]::SetEnvironmentVariable('PERCH_UPDATE_SOURCE', "$PWD\releases", 'User')` and remember to clear it.)
+
+- **Expected:** the tray menu's first line is `⚠ Updates come from C:\...\releases (PERCH_UPDATE_SOURCE), not
+  GitHub`, and the tray tooltip ends `- test update feed`. Task Manager → Details → Architecture: `perch.exe` is
+  **x64**.
+
+### Click the button
+
+Settings → About:
+
+- **Before (any build before this change):** only "Check for updates".
+- **After:** a paragraph ("This PC is ARM64, but this copy of Perch is the x64 build, running under emulation..."),
+  a **Switch to the ARM64 build** button, and the `⚠ Updates come from ...` line.
+
+Click **Switch to the ARM64 build**. (If a Perch session is mid-turn, it asks first, the same as Update now.)
+
+- **Expected:** the status line and the overlay's progress strip show "Looking for the native ARM64 build…", then
+  "Downloading the ARM64 build (v0.6.25-test.1)… N%", then "Switching to the ARM64 build — Perch will restart".
+  Windows close and Perch comes back.
+- **After the restart:** Task Manager shows `perch.exe` as **ARM64**. `%LocalAppData%\Perch\current\sq.version` says
+  `<channel>win-arm64</channel>` and `<rid>win-arm64</rid>`. Settings → About no longer shows the paragraph or the
+  button. Settings are as they were.
+
+This is a same-version switch (x64 0.6.25-test.1 → ARM64 0.6.25-test.1), the real-world case. The check half
+is verified above. What this run adds is the download, the apply over an x64 install, and the restart into ARM64.
+
+### Edge cases (optional)
+
+- **No ARM64 build in the feed:** move the `*win-arm64*` files and `RELEASES-win-arm64` out of `releases\`, then
+  click the button. Expected: the "No ARM64 build yet" toast, or a "Couldn't switch to the ARM64 build" toast with
+  Velopack's message. Either way Perch stays x64 and keeps running.
+- **Older ARM64 build:** pack ARM64 at `0.6.25-test.0` only (`publish.bat 0.6.25-test.0 arm64` into an emptied
+  `releases\`, then `publish.bat 0.6.25-test.1` for x64) and install the x64 one. Expected: "ARM64 build is older"
+  toast, no switch.
+
+### Clean up
+
+Exit Perch, clear the variable (and the user-level one, if you set it), and start Perch from the Start Menu:
+
+```powershell
+Remove-Item Env:PERCH_UPDATE_SOURCE
+[Environment]::SetEnvironmentVariable('PERCH_UPDATE_SOURCE', $null, 'User')
+```
+
+- **Expected:** no `⚠ Updates come from` line in the tray menu. The install now checks GitHub's
+  `releases.win-arm64.json`, so the next real release (with an ARM64 build) updates it as ARM64.

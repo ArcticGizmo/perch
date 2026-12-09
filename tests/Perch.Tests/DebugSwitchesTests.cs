@@ -40,4 +40,27 @@ public sealed class DebugSwitchesTests
         DiagnosticLog.AppendRaw(name, "x", 1024);
         Assert.Equal(existed, File.Exists(outside));   // nothing was written there
     }
+
+    // PERCH_UPDATE_SOURCE: a test update feed is only ever an absolute path to an existing local folder.
+    [Fact]
+    public void An_existing_absolute_local_folder_is_the_update_source()
+    {
+        string dir = Path.GetTempPath();
+        Assert.Equal(Path.GetFullPath(dir), DebugSwitches.UpdateSourceDirFrom(dir));
+        Assert.Equal(Path.GetFullPath(dir), DebugSwitches.UpdateSourceDirFrom($"  \"{dir}\"  "));   // quotes and padding
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("releases")]                                   // relative: would depend on the tray's cwd
+    [InlineData(@"\\server\share\releases")]                  // UNC: another machine
+    [InlineData("//server/share/releases")]
+    [InlineData("https://example.com/releases")]               // a URL is never a feed here
+    public void Anything_else_is_ignored(string? value) => Assert.Null(DebugSwitches.UpdateSourceDirFrom(value));
+
+    [Fact]
+    public void A_missing_folder_is_ignored() =>
+        Assert.Null(DebugSwitches.UpdateSourceDirFrom(Path.Combine(Path.GetTempPath(), "perch-no-such-" + Guid.NewGuid().ToString("N"))));
 }

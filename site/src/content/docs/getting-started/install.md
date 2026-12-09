@@ -37,10 +37,9 @@ On ARM64 Windows (Snapdragon laptops, for example) you get a native ARM64 build.
 ARM64 build only has the x64 one; the script installs that instead, which runs under emulation, and says so. To
 install the x64 build on an ARM64 machine anyway, set `$env:PERCH_ARCH = 'x64'` before running the one-liner.
 
-An x64 copy already installed on an ARM64 machine stays x64 through updates. To switch to native ARM64,
-uninstall it under **Settings → Apps** and run the one-liner again. Your settings are in `%AppData%\Perch`,
-which the uninstaller leaves alone. It clears `%LocalAppData%\Perch`: the app, its caches, and the clones and
-scratch folders Perch made for PR sessions. Push or copy anything you want to keep from those first.
+An x64 copy already installed on an ARM64 machine stays x64 through updates until you switch it. In Perch,
+open **Settings → About** and click **Switch to the ARM64 build**: Perch downloads the native build, restarts
+into it, and updates as ARM64 from then on. Your settings stay as they are.
 
 Because PowerShell does the download rather than a browser, nothing gets the mark-of-the-web, so this route
 never shows the **"Windows protected your PC"** SmartScreen warning.

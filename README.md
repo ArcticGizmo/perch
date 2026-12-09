@@ -145,10 +145,8 @@ $env:PERCH_VERSION = '0.2.34'; irm https://raw.githubusercontent.com/ArcticGizmo
 On ARM64 Windows you get a native ARM64 build. Releases from before the ARM64 build only have the x64 one,
 which the script installs (it runs under emulation) and tells you so. To install the x64 build on an ARM64
 machine anyway, set `$env:PERCH_ARCH = 'x64'` first. An x64 copy already installed on an ARM64 machine stays x64
-through updates. To switch to native ARM64, uninstall it (Settings → Apps) and rerun the one-liner. Your
-settings are in `%AppData%\Perch`, which the uninstaller leaves alone. It clears `%LocalAppData%\Perch`: the app,
-its caches, and the clones and scratch folders Perch made for PR sessions. Push or copy anything you want to keep
-from those first.
+through updates until you switch it: Perch's Settings → About → **Switch to the ARM64 build** downloads the native
+build and restarts into it, and it updates as ARM64 from then on.
 
 Because PowerShell rather than a browser does the downloading, nothing is tagged with the mark-of-the-web —
 so this route never hits the **"Windows protected your PC"** SmartScreen wall.

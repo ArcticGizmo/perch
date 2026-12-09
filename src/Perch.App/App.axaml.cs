@@ -3653,10 +3653,13 @@ public partial class App : Application
         // An opt-in debug log (PERCH_SESSION_LOG records full session output) is named in the tooltip and at the
         // top of the menu, so one switched on by accident — or by something else — can't go unnoticed (CP16).
         var debugWarning = DebugSwitches.ActiveWarning;
+        // A test update feed (PERCH_UPDATE_SOURCE) is named the same way, so one left set can't go unnoticed.
+        var feedWarning = DebugSwitches.UpdateSourceWarning;
         var tray = new TrayIcon
         {
             Icon = icon,
-            ToolTipText = $"Perch{AppProfile.DisplaySuffix}" + (debugWarning is null ? "" : " - debug logging on"),
+            ToolTipText = $"Perch{AppProfile.DisplaySuffix}" + (debugWarning is null ? "" : " - debug logging on")
+                + (feedWarning is null ? "" : " - test update feed"),
             Menu = new NativeMenu
             {
                 versionItem,
@@ -3676,10 +3679,12 @@ public partial class App : Application
                 exitItem,
             },
         };
-        if (debugWarning is not null && tray.Menu is { } menu)
+        if (tray.Menu is { } menu && (debugWarning ?? feedWarning) is not null)
         {
-            menu.Items.Insert(0, new NativeMenuItem("⚠ " + debugWarning) { IsEnabled = false });
-            menu.Items.Insert(1, new NativeMenuItemSeparator());
+            int at = 0;
+            foreach (var warning in new[] { debugWarning, feedWarning })
+                if (warning is not null) menu.Items.Insert(at++, new NativeMenuItem("⚠ " + warning) { IsEnabled = false });
+            menu.Items.Insert(at, new NativeMenuItemSeparator());
         }
         // Left-clicking the tray icon opens Settings (matching the WinForms tray); dense mode is toggled
         // via the global hotkey (Alt+Shift+W).
@@ -3920,6 +3925,7 @@ public partial class App : Application
             TestExternalNotification = () => { if (_notifications is { } n) _ = n.SendExternalTestAsync(); },
             CheckForUpdates = () => _updateService?.CheckManual(),
             PerformUpdate = () => StartUpdate(_settings),
+            SwitchToNativeBuild = () => StartNativeBuildSwitch(_settings),
             OpenStats = OpenStats,
             OpenFlightPath = OpenFlightPath,
             OpenAchievements = OpenAchievements,

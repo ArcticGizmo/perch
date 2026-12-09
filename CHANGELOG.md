@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 - Native ARM64 build for Windows on ARM (no more emulation; the one-liner picks it for you)
+- Already running the x64 build on ARM? Settings → About → Switch to the ARM64 build
 
 ---
 

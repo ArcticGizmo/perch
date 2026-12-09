@@ -38,6 +38,33 @@ public static class DebugSwitches
         return on.Count == 0 ? null : $"Debug logging on: {string.Join(", ", on)} — see {DiagnosticLog.Dir}";
     }
 
+    // ── Local update feed (testing) ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Points the in-app updater at a local folder of Velopack packages (a <c>publish.bat</c>
+    /// <c>releases\</c>) instead of GitHub, so an update, or the switch to the native ARM64 build, can be tested
+    /// end to end before anything is released.</summary>
+    public const string UpdateSourceVar = "PERCH_UPDATE_SOURCE";
+
+    /// <summary>The local folder <see cref="UpdateSourceVar"/> names, or null when it's unset or not usable.</summary>
+    public static string? UpdateSourceDir => UpdateSourceDirFrom(Environment.GetEnvironmentVariable(UpdateSourceVar));
+
+    /// <summary>A one-line warning that updates come from <see cref="UpdateSourceDir"/>, or null when they come
+    /// from GitHub. The tray and Settings → About both show it, so a test feed left behind can't go unnoticed.</summary>
+    public static string? UpdateSourceWarning =>
+        UpdateSourceDir is { } dir ? $"Updates come from {dir} ({UpdateSourceVar}), not GitHub" : null;
+
+    /// <summary>Accepts only an absolute path to an existing local folder. Not a URL, and not a UNC share
+    /// (<c>\\server\share</c>), so the variable can't send the updater to another machine.</summary>
+    internal static string? UpdateSourceDirFrom(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        string v = value.Trim().Trim('"');
+        if (v.StartsWith(@"\\", StringComparison.Ordinal) || v.StartsWith("//", StringComparison.Ordinal)) return null;
+        if (!Path.IsPathFullyQualified(v)) return null;
+        try { return Directory.Exists(v) ? Path.GetFullPath(v) : null; }
+        catch { return null; }
+    }
+
     internal static bool IsOn(string variable) => IsOnValue(Environment.GetEnvironmentVariable(variable));
 
     internal static bool IsOnValue(string? value) =>

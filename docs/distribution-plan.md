@@ -303,12 +303,22 @@ binaries, and a `-r win-arm64` publish ran natively on an ARM64 laptop (`--versi
   `IsWow64Process2` P/Invoke, which would need `Add-Type` (a csc.exe compile on 5.1). `-Arch` /
   `$env:PERCH_ARCH` overrides it (x64 on ARM64 is allowed and runs emulated; arm64 on x64 is refused). A release
   without the ARM64 installer (a pinned older version) falls back to x64 with a warning.
-- **Existing x64 installs on ARM64 stay x64.** Velopack never changes an install's channel by itself. The
-  documented route is uninstall + rerun the one-liner. Settings survive because they're in `%AppData%\Perch`
-  (roaming), but the uninstall clears `%LocalAppData%\Perch`, which also holds PR-session clones and scratch
-  folders. An automatic in-app switch (`UpdateOptions.ExplicitChannel = "win-arm64"` when an x64 process finds
-  itself on ARM64) is possible, but it isn't built until there's demand. It would also need checking that a
-  same-version channel switch applies and that .NET 10's `OSArchitecture` reports ARM64 from an emulated process.
+- **Existing x64 installs on ARM64: the in-app switch.** Velopack never changes an install's channel by itself, so
+  an x64 copy on an ARM64 PC keeps updating to x64. Settings → About offers **Switch to the ARM64 build** when
+  `Perch.Data.NativeBuild.SwitchChannel()` says this process is x64 on ARM64 Windows (and the install
+  self-updates). .NET 10's `RuntimeInformation.OSArchitecture` reports `Arm64` from an emulated x64 process
+  (measured), so no interop is needed. `UpdateService.SwitchToNativeBuild` runs one update with
+  `UpdateOptions { ExplicitChannel = "win-arm64", AllowVersionDowngrade = true }`. Usually the target is the same
+  version, which Velopack treats as a lateral move (`UpdateInfo.IsDowngrade`). An ARM64 build *older* than the
+  running one is refused, and so is a release with no ARM64 build. After the restart, the install's own package
+  records `win-arm64`, so every later update stays ARM64. The alternative is uninstall + rerun the one-liner.
+  Avoid that if you can: the uninstall clears `%LocalAppData%\Perch`, which also holds PR-session clones and
+  scratch folders.
+- **Testing an update before it's released: `PERCH_UPDATE_SOURCE`.** Set it to an absolute local folder (a
+  `publish.bat` `releases\`), and `InstallChannel.CreateManager` reads packages from there
+  (`SimpleFileSource`) instead of GitHub. Only an existing absolute local folder counts (no URL, no UNC share),
+  and the tray menu and Settings → About both show a warning while it's set
+  (`DebugSwitches.UpdateSourceWarning`).
 
 ## Rejected options
 
