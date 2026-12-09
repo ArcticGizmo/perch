@@ -122,6 +122,13 @@ publish.bat 0.6.25-test.1
 publish.bat 0.6.25-test.1 arm64
 ```
 
+**Social will read as signed out in these builds.** The Supabase URL and publishable key are compiled in only by
+`release.yml`, from repo secrets. `SupabaseDefaults.cs` is empty in a checkout, so a `publish.bat` build has no
+Social backend. Your session is safe: the refresh token stays in `%AppData%\Perch\secrets.json`, keyed to its
+server, and comes back as soon as a release build runs again. To keep Social working in a test build, set
+`PERCH_SUPABASE_URL` / `PERCH_SUPABASE_PUBLISHABLE_KEY` in the same shell before running Setup. A build with no
+compiled-in project honours them.
+
 `releases\` now holds `Perch-win-Setup.exe` plus the x64 feed, and the ARM64 set (`releases.win-arm64.json`,
 `Perch-0.6.25-test.1-win-arm64-full.nupkg`, ...). (Locally `perch-hook`/`perch.com` fall back to non-AOT builds.
 That's fine for this.)
