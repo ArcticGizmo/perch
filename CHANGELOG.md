@@ -9,6 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.28] - 2026-12-13
+
+- Remembar on the overlay: overdue, coming up and later in one line, above Hypertree
+- Its note and + buttons start a Remembar note or task (needs a Remembar newer than 0.1.0)
+- A dev Perch talks only to a dev Remembar (the installed one never hears about it)
+
+---
+
 ## [v0.6.27] - 2026-12-13
 
 - `perch --resume` on a running session jumps to it (one copy was plenty)

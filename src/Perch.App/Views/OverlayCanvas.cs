@@ -1737,7 +1737,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
     // Dwell tooltips: hovering an info glyph (thermometer / stuck-warning / task-count / metrics bars)
     // or the usage strip for ~750ms pops a hint. A single timer serves whichever the cursor last
     // settled on; moving to a different (or no) target restarts it and hides the current tip.
-    private enum TipKind { None, Usage, Thermo, Warn, Task, BackgroundTasks, Metrics, Media, Mic, Pr, Jira, Worktree, Dir, Origin, NoteButton, SocialStatus, ReactionSummary, Game, Roost, Recent, Compact, GitHub, Todos, FeedHead, FeedMore, SprigLine, SprigRow, Dnd, DockTile }
+    private enum TipKind { None, Usage, Thermo, Warn, Task, BackgroundTasks, Metrics, Media, Mic, Pr, Jira, Worktree, Dir, Origin, NoteButton, SocialStatus, ReactionSummary, Game, Roost, Recent, Compact, GitHub, Remembar, Todos, FeedHead, FeedMore, SprigLine, SprigRow, Dnd, DockTile }
     private TipKind _tipKind = TipKind.None;
     private int _tipRow = -1;
     private DispatcherTimer? _dwellTimer;
@@ -4397,6 +4397,9 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         bool overGitHub = HitTestGitHub(p);
         if (overGitHub != _hoveredGitHub) { _hoveredGitHub = overGitHub; InvalidateVisual(); }
 
+        // The Remembar strip: the note, the plus and the counters are separate controls.
+        bool overRemembar = UpdateRemembarHover(p);
+
         // The feeds row: each head, the "+N" chip and the "+" are separate controls.
         bool overFeeds = UpdateFeedsHover(p);
 
@@ -4426,7 +4429,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         Cursor = overResize ? ResizeCursor
             : (ql >= 0 || overHypertree || daemon >= 0 || art >= 0 || mdIcon >= 0 || prIcon >= 0 || jiraIcon >= 0 || wtIcon >= 0 || sprigIcon >= 0 || overUpdate || overDnd
                || overFooter || overNote || overRowNote || media >= 0 || overMicLabel || overSocial || overRegion || overNewSession
-               || overRoost || overRecent || overCompact || overScroll || overUsageToggle || overLogin || overGitHub || overTodos || overFeeds || overSprig)
+               || overRoost || overRecent || overCompact || overScroll || overUsageToggle || overLogin || overGitHub || overTodos || overFeeds || overSprig || overRemembar)
             ? HandCursor : Cursor.Default;
 
         UpdateDwell(p);
@@ -4463,6 +4466,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
             OverRecentButton(p)                       ? (TipKind.Recent, -1) :
             OverCompactToggle(p)                      ? (TipKind.Compact, -1) :
             HitTestGitHub(p)                          ? (TipKind.GitHub, -1) :
+            HitTestRemembar(p) is var rb && rb != RemembarPart.None ? (TipKind.Remembar, (int)rb) :
             HitTestTodos(p)                           ? (TipKind.Todos, -1) :
             HitTestFeedHead(p) is var fh && fh >= 0   ? (TipKind.FeedHead, fh) :
             HitTestFeedMore(p)                        ? (TipKind.FeedMore, -1) :
@@ -4519,6 +4523,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
             case TipKind.Recent:  ShowRecentTooltip();         break;
             case TipKind.Compact: ShowCompactToggleTooltip();  break;
             case TipKind.GitHub:  ShowGitHubTooltip();         break;
+            case TipKind.Remembar: ShowRemembarTooltip();      break;
             case TipKind.Todos:   ShowTodosTooltip();          break;
             case TipKind.FeedHead: ShowFeedHeadTooltip(_tipRow); break;
             case TipKind.FeedMore: ShowFeedMoreTooltip();       break;
@@ -4585,6 +4590,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         _hoveredMediaButton = -1;
         _hoveredMicLabel = false;
         _hoveredGitHub = false;
+        if (_hoveredRemembar != RemembarPart.None) { _hoveredRemembar = RemembarPart.None; changed = true; }
         if (_hoveredDockTile != -1) { _hoveredDockTile = -1; changed = true; }
         if (_hoverResizeEdge != ResizeEdge.None) { _hoverResizeEdge = ResizeEdge.None; changed = true; }
         Cursor = Cursor.Default;
@@ -5049,6 +5055,9 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
 
         // The GitHub alerts strip: anywhere on the line opens the alerts window.
         if (HitTestGitHub(p)) { GitHubAlertsRequested?.Invoke(); return; }
+
+        // The Remembar strip: the note, the plus, or the counters (which open Remembar's Tasks).
+        if (RouteRemembarClick(p)) return;
 
         // The feeds row: a head plays its story, "+N" plays the next unread, "+" adds a feed.
         if (RouteFeedsClick(p)) return;

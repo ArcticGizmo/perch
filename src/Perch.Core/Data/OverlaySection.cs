@@ -25,6 +25,9 @@ public enum OverlaySection
     QuickLinks,
     /// <summary>The Hypertree branch stack.</summary>
     Hypertree,
+    /// <summary>The one-line Remembar strip: its task counters, note and quick-add buttons
+    /// (docs/remembar-integration-plan.md).</summary>
+    Remembar,
     /// <summary>The user's own to-do section.</summary>
     Todo,
     /// <summary>The one-line GitHub alerts strip: how many open PRs need you.</summary>
@@ -57,6 +60,7 @@ public static class OverlaySectionOrder
         OverlaySection.SystemInfo,
         OverlaySection.ClaudeMetrics,
         OverlaySection.QuickLinks,
+        OverlaySection.Remembar,
         OverlaySection.Hypertree,
         OverlaySection.Todo,
         OverlaySection.Feeds,

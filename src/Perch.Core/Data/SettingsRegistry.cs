@@ -474,6 +474,15 @@ internal static class SettingsRegistry
             PreviewTarget.None, nameof(AppSettings.HypertreeEnabled),
             s => s.HypertreeEnabled, (s, v) => s.HypertreeEnabled = v),
 
+        Toggle("remembar", "Remembar",
+            "A one-line overlay strip of your Remembar tasks: overdue, coming up and later, as on Remembar's own strip. " +
+            "Click the counts to open your tasks; the note and + buttons start a note or a task. Needs Remembar running.",
+            SettingSurface.Integrations,
+            ["remembar", "task", "tasks", "todo", "to-do", "reminder", "reminders", "overdue", "due", "note", "notes",
+             "quick", "add", "integration"],
+            PreviewTarget.Remembar, nameof(AppSettings.ShowRemembar),
+            s => s.ShowRemembar, (s, v) => s.ShowRemembar = v),
+
         Toggle("sprig", "Sprig",
             "A collapsible overlay section of the workspaces sprig has checked out: each one's branch, whether it's " +
             "running and how many of its apps are ready. Click one to open it in sprig; right-click to start, stop, " +

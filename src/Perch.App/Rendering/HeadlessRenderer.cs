@@ -438,6 +438,29 @@ internal static class HeadlessRenderer
         GitHubProbe("overlay_github_checking_1x.png", new(OverlayCanvas.GitHubStripStatus.Checking, 0, 0, ""));
         GitHubProbe("overlay_github_error_1x.png",
             new(OverlayCanvas.GitHubStripStatus.Error, 0, 0, "gh isn't signed in (run gh auth login)"));
+
+        // Remembar strip: live with every pill filled, live with nothing due (all quiet), Remembar not running, and a
+        // narrow panel, so the counters' share of the line can be checked at the minimum width.
+        void RemembarProbe(string file, Perch.Data.Remembar.RemembarStatus status, Perch.Data.Remembar.RemembarFeed feed,
+            double dpi = 96, double? width = null)
+        {
+            var c = new OverlayCanvas();
+            c.Update(SampleData.Sessions());
+            c.SetHypertree(SampleData.Hypertree());
+            c.SetShowRemembar(true);
+            c.SetRemembar(status, feed);
+            if (width is { } w) c.SetFloatingWidth(w);
+            RenderControl(c, Path.Combine(outDir, file), dpi);
+        }
+        RemembarProbe("overlay_remembar_1x.png", SampleData.Remembar(), Perch.Data.Remembar.RemembarFeed.Live);
+        RemembarProbe("overlay_remembar_1.5x.png", SampleData.Remembar(), Perch.Data.Remembar.RemembarFeed.Live, 144);
+        RemembarProbe("overlay_remembar_narrow_1x.png", SampleData.Remembar(), Perch.Data.Remembar.RemembarFeed.Live,
+            width: OverlayCanvas.MinOverlayWidthDip);
+        RemembarProbe("overlay_remembar_quiet_1x.png", new(0, 0, 4, 0, []), Perch.Data.Remembar.RemembarFeed.Live);
+        RemembarProbe("overlay_remembar_big_1x.png", new(12, 140, 0, 0, []), Perch.Data.Remembar.RemembarFeed.Live);
+        RemembarProbe("overlay_remembar_notrunning_1x.png", Perch.Data.Remembar.RemembarStatus.Empty,
+            Perch.Data.Remembar.RemembarFeed.NotRunning);
+
         RenderGitHubAlertsWindow(outDir);
         RenderPrSessionWindow(outDir);
         RenderFeedDialog(outDir);
@@ -502,6 +525,8 @@ internal static class HeadlessRenderer
             c.SetTopTodos(SampleData.Todos(), SampleData.Todos().Count, 1);
             c.SetShowGitHubAlerts(true);
             c.SetGitHubStrip(SampleData.GitHubStrip());
+            c.SetShowRemembar(true);
+            c.SetRemembar(SampleData.Remembar(), Perch.Data.Remembar.RemembarFeed.Live);
             c.SetRecent(SampleData.RecentLines());
             c.SetDaemonWorkers(SampleData.DaemonWorkers());
             c.SetShowMediaController(true);   // off by default; enabled so the strip shows in this probe

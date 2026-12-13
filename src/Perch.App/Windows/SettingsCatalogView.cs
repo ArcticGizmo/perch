@@ -511,6 +511,7 @@ internal sealed class SettingsCatalogView : StackPanel
             PreviewTarget.GitHubAlerts    => ("2 PRs need you", Palette.Yellow, Color.FromRgb(45, 42, 28)),
             PreviewTarget.Feeds           => ("◉ ◉ ◎ 3 new", Palette.Accent,  Color.FromRgb(38, 49, 74)),
             PreviewTarget.Sprig           => ("● feat-cart  3/4", Palette.Green, Color.FromRgb(24, 40, 30)),
+            PreviewTarget.Remembar        => ("2 overdue  3 coming up", Palette.Red, Color.FromRgb(48, 30, 32)),
             _                         => ("",            Palette.Muted, Color.FromRgb(30, 30, 40)),
         };
 
