@@ -90,13 +90,15 @@ internal sealed class ControlServer : IDisposable
             if (!tooLong && string.IsNullOrWhiteSpace(line)) return;
 
             ControlReply reply;
-            if (tooLong) reply = new ControlReply(false, "Perch refused the request: it was too large.");
-            else if (SessionOpenIntent.Parse(line!) is not { } intent) reply = new ControlReply(false, "Perch didn't understand the request.");
-            else if (Handle is not { } handle) reply = new ControlReply(false, "Perch isn't accepting session requests right now.");
+            const ControlAction failed = ControlAction.Failed;
+            if (tooLong) reply = new ControlReply(false, "Perch refused the request: it was too large.", failed);
+            else if (SessionOpenIntent.Parse(line!) is not { } intent)
+                reply = new ControlReply(false, "Perch didn't understand the request, or its folder doesn't exist.", failed);
+            else if (Handle is not { } handle) reply = new ControlReply(false, "Perch isn't accepting session requests right now.", failed);
             else
             {
                 try { reply = await handle(intent).ConfigureAwait(false); }
-                catch (Exception ex) { reply = new ControlReply(false, $"Perch couldn't open the session: {ex.Message}"); }
+                catch (Exception ex) { reply = new ControlReply(false, $"Perch couldn't open the session: {ex.Message}", failed); }
             }
 
             var bytes = Encoding.UTF8.GetBytes(reply.ToJson() + "\n");

@@ -88,6 +88,8 @@ internal static class ControlProtocol
 /// shapes: resume a specific id (<see cref="ResumeId"/>), pick a session to resume (<see cref="PickResume"/>,
 /// a bare <c>--resume</c>), continue the folder's most recent session (<see cref="Continue"/>), or start
 /// fresh in <see cref="Cwd"/>. <see cref="Model"/> / <see cref="PermissionMode"/> ride along when given.
+/// <see cref="Target"/> says where a session that isn't running opens (a resume or <c>-c</c>); a running one is
+/// brought forward wherever it is (docs/remembar-sessions-proposal.md).
 /// </summary>
 internal sealed record SessionOpenIntent(
     string Cwd,
@@ -96,7 +98,8 @@ internal sealed record SessionOpenIntent(
     bool Continue = false,
     string? Model = null,
     string? PermissionMode = null,
-    Perch.Platform.MonitorGeometry? OriginMonitor = null)
+    Perch.Platform.MonitorGeometry? OriginMonitor = null,
+    SessionOpenTarget Target = SessionOpenTarget.Window)
 {
     /// <summary>Parses claude-shaped arguments. Returns null when nothing in <paramref name="args"/> asks for
     /// a session (no recognised flag and no existing-directory positional) — unknown flags such as
@@ -106,7 +109,7 @@ internal sealed record SessionOpenIntent(
     public static SessionOpenIntent? FromArgs(IReadOnlyList<string> args, string currentDir)
     {
         string? cwd = null, resumeId = null, model = null, mode = null;
-        bool pick = false, cont = false, any = false;
+        bool pick = false, cont = false, any = false, terminal = false;
 
         for (int i = 0; i < args.Count; i++)
         {
@@ -138,6 +141,10 @@ internal sealed record SessionOpenIntent(
                 case "--permission-mode":
                     if (Next() is { } pm && IsPermissionMode(pm)) { mode = pm; any = true; }
                     break;
+                case "--terminal":
+                    // Where a resume opens, not a request by itself: `perch --terminal` alone stays a tray launch.
+                    terminal = true;
+                    break;
                 default:
                     if (!a.StartsWith('-') && cwd is null && Directory.Exists(a))
                     {
@@ -149,7 +156,8 @@ internal sealed record SessionOpenIntent(
         }
 
         if (!any) return null;
-        return new SessionOpenIntent(cwd ?? currentDir, resumeId, pick && resumeId is null, cont && resumeId is null, model, mode);
+        return new SessionOpenIntent(cwd ?? currentDir, resumeId, pick && resumeId is null, cont && resumeId is null, model, mode,
+            Target: terminal ? SessionOpenTarget.Terminal : SessionOpenTarget.Window);
     }
 
     /// <summary>An intent to start a fresh session in <paramref name="cwd"/> — the bare <c>perch</c> case
@@ -164,6 +172,7 @@ internal sealed record SessionOpenIntent(
         if (Continue) o["continue"] = true;
         if (Model is not null) o["model"] = Model;
         if (PermissionMode is not null) o["mode"] = PermissionMode;
+        if (Target != SessionOpenTarget.Window) o["target"] = TargetWire(Target);
         if (OriginMonitor is { } m)
             o["monitor"] = new JsonObject
             {
@@ -196,6 +205,8 @@ internal sealed record SessionOpenIntent(
             if (resume is not null && !IsSessionId(resume)) return null;
             if (model is not null && !IsToken(model)) return null;
             if (mode is not null && !IsPermissionMode(mode)) return null;
+            var target = SessionOpenTarget.Window;
+            if (o["target"] is { } t && (TranscriptJson.AsString(t) is not { } ts || !TryParseTarget(ts, out target))) return null;
             return new SessionOpenIntent(
                 cwd,
                 resume,
@@ -203,7 +214,8 @@ internal sealed record SessionOpenIntent(
                 o["continue"]?.GetValue<bool>() ?? false,
                 model,
                 mode,
-                ParseMonitor(o["monitor"] as JsonObject));
+                ParseMonitor(o["monitor"] as JsonObject),
+                target);
         }
         catch
         {
@@ -269,23 +281,134 @@ internal sealed record SessionOpenIntent(
         new HashSet<string>(StringComparer.Ordinal) { "default", "auto", "plan", "acceptEdits", "bypassPermissions" };
 
     private static bool IsPermissionMode(string s) => PermissionModes.Contains(s);
+
+    private static string TargetWire(SessionOpenTarget t) => t switch
+    {
+        SessionOpenTarget.Terminal => "terminal",
+        _ => "window",
+    };
+
+    // Exact, lower-case names only: the pipe is a contract, not a command line.
+    private static bool TryParseTarget(string s, out SessionOpenTarget target)
+    {
+        switch (s)
+        {
+            case "window": target = SessionOpenTarget.Window; return true;
+            case "terminal": target = SessionOpenTarget.Terminal; return true;
+            default: target = SessionOpenTarget.Window; return false;
+        }
+    }
 }
 
-/// <summary>The tray's one-line answer to a <see cref="SessionOpenIntent"/>.</summary>
-internal sealed record ControlReply(bool Ok, string Message)
+/// <summary>Where a session that isn't running opens. A running session is brought forward wherever it is.</summary>
+internal enum SessionOpenTarget
 {
-    public string ToJson() => new JsonObject { ["ok"] = Ok, ["message"] = Message }.ToJsonString();
+    /// <summary>A Perch session window (the default).</summary>
+    Window,
+
+    /// <summary>A new terminal running <c>claude --resume</c>, under the user's <c>ReopenTerminal</c> choice.</summary>
+    Terminal,
+}
+
+/// <summary>What the tray did with a request: the <c>action</c> field of a <see cref="ControlReply"/>. Wire names
+/// are in <see cref="ControlReply.ActionWire"/>; a caller treats one it doesn't know as <see cref="Opened"/>.</summary>
+internal enum ControlAction
+{
+    /// <summary>A running session was brought forward (its terminal, Claude Desktop, or its Perch view).</summary>
+    Focused,
+
+    /// <summary>The session is running but nothing on screen holds it (window hidden or closed, or an autonomous run).</summary>
+    NoWindow,
+
+    /// <summary>A session window opened (a resume, <c>-c</c>, a fresh session or the picker).</summary>
+    Opened,
+
+    /// <summary>A new terminal is resuming the session.</summary>
+    Terminal,
+
+    /// <summary>No terminal could be started; the resume command went to the clipboard.</summary>
+    Copied,
+
+    /// <summary>The request was refused or opening it threw.</summary>
+    Failed,
+}
+
+/// <summary>The tray's one-line answer to a <see cref="SessionOpenIntent"/>. <see cref="Action"/> is null from a
+/// tray older than the field, or for an action this build doesn't know.</summary>
+internal sealed record ControlReply(bool Ok, string Message, ControlAction? Action = null)
+{
+    public string ToJson()
+    {
+        var o = new JsonObject { ["ok"] = Ok, ["message"] = Message };
+        if (Action is { } a) o["action"] = ActionWire(a);
+        return o.ToJsonString();
+    }
 
     public static ControlReply? Parse(string line)
     {
         try
         {
             if (JsonNode.Parse(line) is not JsonObject o) return null;
-            return new ControlReply(o["ok"]?.GetValue<bool>() ?? false, TranscriptJson.AsString(o["message"]) ?? "");
+            return new ControlReply(
+                o["ok"]?.GetValue<bool>() ?? false,
+                TranscriptJson.AsString(o["message"]) ?? "",
+                ParseAction(TranscriptJson.AsString(o["action"])));
         }
         catch
         {
             return null;
         }
     }
+
+    /// <summary>The wire name of <paramref name="a"/>.</summary>
+    public static string ActionWire(ControlAction a) => a switch
+    {
+        ControlAction.Focused => "focused",
+        ControlAction.NoWindow => "no-window",
+        ControlAction.Opened => "opened",
+        ControlAction.Terminal => "terminal",
+        ControlAction.Copied => "copied",
+        _ => "failed",
+    };
+
+    private static ControlAction? ParseAction(string? s) => s switch
+    {
+        "focused" => ControlAction.Focused,
+        "no-window" => ControlAction.NoWindow,
+        "opened" => ControlAction.Opened,
+        "terminal" => ControlAction.Terminal,
+        "copied" => ControlAction.Copied,
+        "failed" => ControlAction.Failed,
+        _ => null,
+    };
+}
+
+/// <summary>How a resume by id is carried out. See <see cref="SessionOpenRouting.Decide"/>.</summary>
+internal enum SessionOpenRoute
+{
+    /// <summary>Perch holds the session (running or not): show its Perch view.</summary>
+    ShowPerchView,
+
+    /// <summary>It's running somewhere else (a terminal, Claude Desktop): bring that forward.</summary>
+    Focus,
+
+    /// <summary>It isn't running: open a session window on it.</summary>
+    OpenWindow,
+
+    /// <summary>It isn't running: resume it in a new terminal.</summary>
+    OpenTerminal,
+}
+
+/// <summary>
+/// The one rule for "open this session" (docs/remembar-sessions-proposal.md): a session Perch holds shows its view; one
+/// running anywhere else is brought forward, never resumed a second time; only a session nobody runs opens, where
+/// <see cref="SessionOpenTarget"/> says. Every resume-by-id path in the app goes through it.
+/// </summary>
+internal static class SessionOpenRouting
+{
+    public static SessionOpenRoute Decide(bool perchHolds, bool live, SessionOpenTarget target) =>
+        perchHolds ? SessionOpenRoute.ShowPerchView
+        : live ? SessionOpenRoute.Focus
+        : target == SessionOpenTarget.Terminal ? SessionOpenRoute.OpenTerminal
+        : SessionOpenRoute.OpenWindow;
 }
