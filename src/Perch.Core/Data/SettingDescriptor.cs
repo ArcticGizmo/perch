@@ -71,6 +71,7 @@ internal enum PreviewTarget
     Feeds,
     Worktree,
     Sprig,
+    Remembar,
 }
 
 /// <summary>

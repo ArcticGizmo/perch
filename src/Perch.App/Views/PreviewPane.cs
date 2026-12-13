@@ -39,6 +39,7 @@ internal sealed class PreviewPane : Border
         _canvas.SetHypertree(SampleData.Hypertree());
         _canvas.SetTopTodos(SampleData.Todos(), SampleData.Todos().Count, 1);
         _canvas.SetGitHubStrip(SampleData.GitHubStrip());
+        _canvas.SetRemembar(SampleData.Remembar(), Perch.Data.Remembar.RemembarFeed.Live);
         _canvas.SetFeedsRow(SampleData.FeedHeads());
         _canvas.SetSprig(SampleData.Sprig(), Perch.Data.Sprig.SprigFeed.Live);
         _canvas.SetRecent(SampleData.RecentLines());

@@ -1,6 +1,7 @@
 using Perch.Avalonia.Views;
 using Perch.Data;
 using Perch.Data.Hypertree;
+using Perch.Data.Remembar;
 using Perch.Data.Sprig;
 using Perch.Platform;
 using Perch.Social;
@@ -316,6 +317,18 @@ internal static class SampleData
             Current = new HypertreePosition { Row = 1, Desktop = 0 },
         };
     }
+
+    /// <summary>Remembar's counts with something in every bucket, so all three pills show their filled state, and a few
+    /// tasks for the tooltip.</summary>
+    public static RemembarStatus Remembar() => new(2, 3, 7, 1,
+    [
+        new("Renew the car registration", "overdue", false, "Yesterday"),
+        new("Send Sam the invoice", "overdue", true, "Mon 9:00 am"),
+        new("Book the dentist", "upcoming", false, "Tomorrow"),
+        new("Review the Q1 plan", "upcoming", false, "Today 3:00 pm"),
+        new("Pay the water bill", "upcoming", false, "Fri"),
+        new("Fix the gate latch", "later", false, null),
+    ]);
 
     /// <summary>Sprig workspaces in each state the section draws: one running with every app ready, one starting
     /// partway, one with an app that exited, one paused, one stopped, one stopping, and a free slot (which isn't

@@ -45,6 +45,7 @@ public sealed partial class OverlayCanvas
         OverlaySection.SystemInfo    => _showSystemMetrics,
         OverlaySection.ClaudeMetrics => UsageStripVisible,
         OverlaySection.QuickLinks    => HasQuickLinksRow,
+        OverlaySection.Remembar      => RemembarStripVisible,
         OverlaySection.Hypertree     => HypertreeStripVisible,
         OverlaySection.Todo          => TodosStripVisible,
         OverlaySection.GitHub        => GitHubStripVisible,
@@ -64,6 +65,7 @@ public sealed partial class OverlayCanvas
         OverlaySection.SystemInfo    => SysMetricsStripHeight,
         OverlaySection.ClaudeMetrics => UsageStripHeight,
         OverlaySection.QuickLinks    => QuickLinksRowHeight,
+        OverlaySection.Remembar      => RemembarStripHeight,
         OverlaySection.Hypertree     => HypertreeStripHeight,
         OverlaySection.Todo          => TodosStripHeight,
         OverlaySection.GitHub        => GitHubStripHeight,
@@ -131,6 +133,7 @@ public sealed partial class OverlayCanvas
             case OverlaySection.ClaudeMetrics: DrawUsageBars(ctx, width); break;
             case OverlaySection.QuickLinks:    DrawQuickLinksRow(ctx, width); break;
             case OverlaySection.Hypertree:     DrawHypertreeStrip(ctx, width); break;
+            case OverlaySection.Remembar:      DrawRemembarStrip(ctx, width, top); break;
             case OverlaySection.Todo:          DrawTodosStrip(ctx, width, top); break;
             case OverlaySection.GitHub:        DrawGitHubStrip(ctx, width, top); break;
             case OverlaySection.Feeds:         DrawFeedsRow(ctx, width, top); break;

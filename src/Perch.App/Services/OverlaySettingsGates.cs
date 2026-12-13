@@ -43,6 +43,7 @@ internal static class OverlaySettingsGates
         c.SetShowGitHubAlerts(s.ShowGitHubAlerts);
         c.SetShowFeeds(s.ShowFeeds);
         c.SetShowSprig(s.ShowSprig);
+        c.SetShowRemembar(s.ShowRemembar);
         c.SetShowRecent(s.ShowRecentSessions);
         c.SetStuckDetectionEnabled(s.StuckDetectionEnabled);
         c.SetShowWaitingTimer(s.ShowWaitingTimer);

@@ -641,6 +641,13 @@ internal sealed class AppSettings
     // then only one long-lived `sprig watch --json`. See Perch.Data.Sprig and docs/sprig-integration-plan.md.
     public bool ShowSprig { get; set; }
 
+    // Remembar (the task app). When on, the overlay grows a one-line Remembar strip (its logo, then the same note /
+    // overdue / coming up / later / + controls as Remembar's own floating strip) fed by one `watch` connection to
+    // Remembar's control pipe; its buttons open Remembar's Tasks, quick add and a new note. Off by default and
+    // load-bearing while off: nothing is connected or probed. A dev Perch talks to a dev Remembar. See
+    // Perch.Data.Remembar and docs/remembar-integration-plan.md.
+    public bool ShowRemembar { get; set; }
+
     // Whether the Sprig section is open, toggled from its header's chevron — UI state, not a Settings control (see
     // SettingsRegistryTests.NotSettings). On by default.
     public bool SprigSectionExpanded { get; set; } = true;

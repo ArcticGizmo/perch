@@ -38,6 +38,7 @@ public partial class App : Application
     private SocialFeedMonitorHost? _feedHost;
     private HypertreeMonitorHost? _hypertreeHost;
     private SprigMonitorHost? _sprigHost;
+    private RemembarMonitorHost? _remembarHost;
     private SprigStatus _sprigPrevious = SprigStatus.Empty;                        // for SprigNotices.Diff
     private readonly HashSet<string> _sprigAwaitingReady = new(StringComparer.Ordinal);   // started from Perch
     private DaemonMonitorHost? _daemonHost;
@@ -211,6 +212,7 @@ public partial class App : Application
                 _feedHost?.Dispose();
                 _hypertreeHost?.Dispose();
                 _sprigHost?.Dispose();
+                _remembarHost?.Dispose();
                 _daemonHost?.Dispose();
                 _todoHost?.Dispose();
                 _gitHubHost?.Dispose();
@@ -356,6 +358,13 @@ public partial class App : Application
             _sprigHost = new SprigMonitorHost();
             _sprigHost.Changed += OnSprigChanged;
             _overlay.Canvas.SetSprigExpanded(settings.SprigSectionExpanded);
+            // Remembar's control pipe (`watch`) → the overlay's Remembar strip (opt-in; started in ApplyDisplaySettings).
+            // A dev Perch talks to a dev Remembar. The strip's buttons go back over the same pipe.
+            var remembarHost = _remembarHost = new RemembarMonitorHost();
+            remembarHost.Changed += () => _overlay?.Canvas.SetRemembar(remembarHost.Status, remembarHost.Feed);
+            _overlay.Canvas.RemembarOpenRequested += () => remembarHost.Send(Perch.Data.Remembar.RemembarPipe.Open);
+            _overlay.Canvas.RemembarQuickAddRequested += () => remembarHost.Send(Perch.Data.Remembar.RemembarPipe.QuickAdd);
+            _overlay.Canvas.RemembarNoteRequested += () => remembarHost.Send(Perch.Data.Remembar.RemembarPipe.NewNote);
             // The Claude Code background daemon's worker roster → the overlay's "daemon" section. These
             // headless sessions have no window to focus, so they get their own rows with an options menu.
             // The full-list window (opened from the strip's overflow line) follows the roster live too.
@@ -1200,6 +1209,9 @@ public partial class App : Application
 
         // Sprig: one `sprig watch` child while the section is on; off ends it (both idempotent).
         if (s.ShowSprig) _sprigHost?.Start(); else _sprigHost?.Stop();
+
+        // Remembar: one `watch` connection to its tray while the strip is on; off closes it (both idempotent).
+        if (s.ShowRemembar) _remembarHost?.Start(); else _remembarHost?.Stop();
 
         // The experimental sign-in refresher runs only while opted in (idempotent).
         _signInHost?.SetEnabled(s.AutoRefreshSignIn);

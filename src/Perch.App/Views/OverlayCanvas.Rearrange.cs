@@ -61,6 +61,7 @@ public sealed partial class OverlayCanvas
         if (!UsageStripVisible)  _rearrangeDimmed.Add(OverlaySection.ClaudeMetrics);
         if (!TodosStripVisible)  _rearrangeDimmed.Add(OverlaySection.Todo);
         if (!GitHubStripVisible) _rearrangeDimmed.Add(OverlaySection.GitHub);
+        if (!RemembarStripVisible) _rearrangeDimmed.Add(OverlaySection.Remembar);
         if (!FeedsRowVisible)    _rearrangeDimmed.Add(OverlaySection.Feeds);
         if (!SprigSectionVisible) _rearrangeDimmed.Add(OverlaySection.Sprig);
         if (!MediaStripVisible)  _rearrangeDimmed.Add(OverlaySection.Media);
@@ -71,6 +72,7 @@ public sealed partial class OverlayCanvas
         _usageEnabled = true;
         _todosEnabled = true;
         _gitHubEnabled = true;
+        _remembarEnabled = true;
         _feedsEnabled = true;
         _sprigEnabled = true;
         _mediaEnabled = true;
