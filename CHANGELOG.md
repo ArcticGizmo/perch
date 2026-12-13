@@ -9,6 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.27] - 2026-12-13
+
+- `perch --resume` on a running session jumps to it (one copy was plenty)
+- `perch --resume <id> --terminal` resumes in a new terminal
+- Control pipe replies say what actually happened
+
+---
+
 ## [v0.6.26] - 2026-12-09
 
 - About shows your OS, architecture and update channel (no more reading sq.version by hand)

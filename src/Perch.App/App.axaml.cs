@@ -11,6 +11,7 @@ using Perch.Avalonia.Theming;
 using Perch.Avalonia.Views;
 using Perch.Avalonia.Windows;
 using Perch.Data;
+using Perch.Data.Control;
 using Perch.Data.Hypertree;
 using Perch.Data.Sprig;
 using Perch.Platform;
@@ -383,6 +384,7 @@ public partial class App : Application
                 RefreshComposerActions();   // grow/drop each session window's artifact + markdown glyphs
                 UpdateUsageDirs(sessions);  // one usage bar-set per org currently in use (+ the default)
                 MaybeHandleAutoClose(sessions.Count);
+                FlushFirstScan();           // session requests held until the live list was known
             }, Services.Replay.ReplaySession.Current?.Projector, PlatformServices.IdeHostDetector);
 
             // One-shot grace timer: fires AutoCloseGraceMs after the last session ends; if still none by
@@ -413,8 +415,9 @@ public partial class App : Application
             // this launch's own command line (stashed by Program before the tray came up).
             _controlServer = new Perch.Data.Control.ControlServer { Handle = HandleControlIntent };
             _controlServer.Start();
+            // Both wait for the monitor's first scan, so a resume of a session that's already running finds it.
             if (Program.PendingSessionIntent is { } pendingIntent)
-                Dispatcher.UIThread.Post(() => OpenSessionIntent(pendingIntent));
+                Dispatcher.UIThread.Post(() => AfterFirstScan(() => OpenSessionIntent(pendingIntent)));
 
             // Row click focuses the session's terminal; the artifact glyph always pops a picker list, and
             // the chosen artifact is opened here.
@@ -592,8 +595,9 @@ public partial class App : Application
                 if (_feedsHost?.Head(id)?.SiteUrl is { } site) PlatformServices.UrlOpener.Open(site);
             };
             // The Recent button's flyout (session recovery; lines from App.RoostDormant.cs's Recent build).
-            _overlay.Canvas.RecentResumeRequested += (id, cwd) => OpenSessionResume(id, cwd);
-            _overlay.Canvas.RecentTerminalRequested += (id, cwd) => ReopenSession(cwd, id);
+            // Both bring forward a session that's running by now, rather than resuming it a second time.
+            _overlay.Canvas.RecentResumeRequested += (id, cwd) => OpenOrFocus(id, cwd, SessionOpenTarget.Window);
+            _overlay.Canvas.RecentTerminalRequested += (id, cwd) => OpenOrFocus(id, cwd, SessionOpenTarget.Terminal);
             _overlay.Canvas.RecentDismissRequested += DismissRecent;
             _overlay.Canvas.RecentMoreRequested += OpenSessionWindow;
 
@@ -853,13 +857,17 @@ public partial class App : Application
     // acknowledges it, so clicking a finished ("done"/NeedsAttention) session clears its badge — the
     // WinForms SessionFocused → AcknowledgeSession behaviour. Acknowledge is a no-op for a session that
     // isn't done, and rescans so the overlay refreshes.
-    private void FocusSession(ClaudeSession session)
+    private void FocusSession(ClaudeSession session) => FocusSessionCore(session);
+
+    // FocusSession, saying what came of it (the control pipe's reply). Focused when something was brought forward
+    // (on the wrong tab, even); NoWindow when the session runs with nothing on screen, which the toast also says.
+    private ControlAction FocusSessionCore(ClaudeSession session)
     {
         // A Perch session that isn't running: its conversation, waiting for a reply to start it.
         if (session.IsDormant)
         {
             OpenDormantRow(session);
-            return;
+            return ControlAction.Opened;
         }
 
         // A session Perch drives over stream-json lives in a SessionWindow, not a terminal — bring its window
@@ -869,13 +877,16 @@ public partial class App : Application
         {
             ShowSessionView(owned);
             _monitorHost?.Acknowledge(session.Pid);
-            return;
+            return ControlAction.Focused;
         }
 
+        var outcome = ControlAction.NoWindow;
         if (int.TryParse(session.Pid, out int pid))
         {
             if (session.IsDesktop)
-                FocusDesktopSession(session, pid);
+            {
+                if (FocusDesktopSession(session, pid)) outcome = ControlAction.Focused;
+            }
             else if (session.IsBackground)
                 // An autonomous / SDK-driven run has no window of its own to bring forward — the same
                 // reason the jump hotkey and switcher skip these. Say so and acknowledge; walking the
@@ -887,6 +898,7 @@ public partial class App : Application
                     ToastLevel.Info, null, null);
             else if (PlatformServices.WindowActivator.FocusTerminal(pid, session.ProjectName) is { Raised: true } focus)
             {
+                outcome = ControlAction.Focused;
                 // The window came forward but on some other tab. Without a word that looks like Perch picked
                 // the wrong session, so say why it couldn't choose.
                 if (focus.TabMiss is { } miss)
@@ -907,6 +919,7 @@ public partial class App : Application
             }
         }
         _monitorHost?.Acknowledge(session.Pid);
+        return outcome;
     }
 
     private static string DescribeTabMiss(string sessionName, TabMiss miss) => miss.Reason switch
@@ -944,22 +957,25 @@ public partial class App : Application
     // is a process *ancestor*, so FocusAppWindowForProcess walks up to it and raises it (it can't pick out
     // the specific in-app session — one app window hosts them all, the best Win32 allows). When no window
     // is found the app has been quit or closed to the tray, so we launch/re-activate it and say so rather
-    // than leaving the click dead.
-    private void FocusDesktopSession(ClaudeSession session, int pid)
+    // than leaving the click dead. True when Desktop was raised or is being brought up.
+    private bool FocusDesktopSession(ClaudeSession session, int pid)
     {
-        if (PlatformServices.WindowActivator.FocusAppWindowForProcess(pid)) return;
+        if (PlatformServices.WindowActivator.FocusAppWindowForProcess(pid)) return true;
 
         if (PlatformServices.SessionLauncher.OpenClaudeDesktop())
+        {
             _notifier?.Show(
                 "Opening Claude Desktop",
                 $"Claude Desktop wasn't showing a window, so Perch is bringing it up for {session.DisplayName}.",
                 ToastLevel.Info, null, null);
-        else
-            _notifier?.Show(
-                "Couldn't open Claude Desktop",
-                $"{session.DisplayName} is hosted by Claude Desktop, which has no window on screen and "
-                    + "couldn't be launched. Open it manually to get back to this session.",
-                ToastLevel.Warning, null, null);
+            return true;
+        }
+        _notifier?.Show(
+            "Couldn't open Claude Desktop",
+            $"{session.DisplayName} is hosted by Claude Desktop, which has no window on screen and "
+                + "couldn't be launched. Open it manually to get back to this session.",
+            ToastLevel.Warning, null, null);
+        return false;
     }
 
     // Terminates a session from the row's right-click menu, after an explicit confirmation — this kills
@@ -2603,7 +2619,7 @@ public partial class App : Application
         // /resume overlay pick: replace this window's view (default), or open a separate window (Shift+Enter).
         w.ResumeSessionRequested += (id, cwd, newWindow) =>
         {
-            if (newWindow) OpenSessionResume(id, cwd);
+            if (newWindow) OpenOrFocus(id, cwd, SessionOpenTarget.Window);
             else ResumeIntoWindow(w, id, cwd);
         };
         w.ActiveSessionIdsProvider = ActiveSessionIds;           // mark sessions live in the resume overlay
@@ -2933,42 +2949,55 @@ public partial class App : Application
 
     private HashSet<string> ActiveSessionIds() => new(_lastSessions.Select(s => s.SessionId));
 
-    // Pipe-server callback (worker thread): act on the CLI's request on the UI thread and report back.
-    private Task<Perch.Data.Control.ControlReply> HandleControlIntent(Perch.Data.Control.SessionOpenIntent intent)
+    // Pipe-server callback (worker thread): act on the CLI's request on the UI thread, once the monitor has
+    // scanned (so a running session is recognised), and report what happened.
+    private Task<ControlReply> HandleControlIntent(SessionOpenIntent intent)
     {
-        var tcs = new TaskCompletionSource<Perch.Data.Control.ControlReply>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Dispatcher.UIThread.Post(() =>
+        var tcs = new TaskCompletionSource<ControlReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(() => AfterFirstScan(() =>
         {
             try
             {
-                OpenSessionIntent(intent);
-                tcs.TrySetResult(new Perch.Data.Control.ControlReply(true, "Opening in Perch."));
+                OpenSessionIntent(intent).ContinueWith(t => tcs.TrySetResult(t.IsCompletedSuccessfully
+                    ? ReplyFor(t.Result)
+                    : new ControlReply(false, $"Perch couldn't open the session: {t.Exception?.GetBaseException().Message}",
+                        ControlAction.Failed)), TaskScheduler.Default);
             }
             catch (Exception ex)
             {
-                tcs.TrySetResult(new Perch.Data.Control.ControlReply(false, $"Perch couldn't open the session: {ex.Message}"));
+                tcs.TrySetResult(new ControlReply(false, $"Perch couldn't open the session: {ex.Message}", ControlAction.Failed));
             }
-        });
+        }));
         return tcs.Task;
     }
 
+    // The CLI prints the message; a caller such as Remembar words its own from the action.
+    private static ControlReply ReplyFor(ControlAction action) => action switch
+    {
+        ControlAction.Focused => new(true, "Brought it forward.", action),
+        ControlAction.NoWindow => new(false, "It's running, but has no window on screen to bring forward.", action),
+        ControlAction.Terminal => new(true, "Resuming it in a terminal.", action),
+        ControlAction.Copied => new(true, "Couldn't start a terminal, so the resume command is on the clipboard.", action),
+        ControlAction.Failed => new(false, "Perch couldn't open the session.", action),
+        _ => new(true, "Opening in Perch.", action),
+    };
+
     // Maps a claude-shaped request onto the session windows: a specific id resumes (in the CLI's cwd, as
-    // claude itself would), a bare --resume opens the launcher's recents, -c continues the folder's most
-    // recent transcript (falling back to a fresh session when there is none), else start fresh there.
-    private void OpenSessionIntent(Perch.Data.Control.SessionOpenIntent intent)
+    // claude itself would) or, when it's running, is brought forward; a bare --resume opens the launcher's
+    // recents, -c continues the folder's most recent transcript (falling back to a fresh session when there is
+    // none), else start fresh there. Completes with what was done.
+    private Task<ControlAction> OpenSessionIntent(SessionOpenIntent intent)
     {
         if (intent.ResumeId is { } id)
-        {
-            OpenSessionResume(id, intent.Cwd, intent.OriginMonitor);
-            return;
-        }
+            return Task.FromResult(OpenOrFocus(id, intent.Cwd, intent.Target, intent.OriginMonitor));
         if (intent.PickResume)
         {
             OpenSessionWindow();
-            return;
+            return Task.FromResult(ControlAction.Opened);
         }
         if (intent.Continue)
         {
+            var done = new TaskCompletionSource<ControlAction>(TaskCreationOptions.RunContinuationsAsynchronously);
             var active = ActiveSessionIds();
             Task.Run(() => SessionHistory.ListAll(active)).ContinueWith(t =>
             {
@@ -2978,13 +3007,79 @@ public partial class App : Application
                     : null;
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (latest is not null) OpenSessionResume(latest.SessionId, latest.Cwd, intent.OriginMonitor);
-                    else OpenSessionNew(intent.Cwd, intent.Model, intent.PermissionMode, intent.OriginMonitor);
+                    try
+                    {
+                        if (latest is not null)
+                            done.TrySetResult(OpenOrFocus(latest.SessionId, latest.Cwd, intent.Target, intent.OriginMonitor));
+                        else
+                        {
+                            OpenSessionNew(intent.Cwd, intent.Model, intent.PermissionMode, intent.OriginMonitor);
+                            done.TrySetResult(ControlAction.Opened);
+                        }
+                    }
+                    catch (Exception ex) { done.TrySetException(ex); }
                 });
-            });
-            return;
+            }, TaskScheduler.Default);
+            return done.Task;
         }
         OpenSessionNew(intent.Cwd, intent.Model, intent.PermissionMode, intent.OriginMonitor);
+        return Task.FromResult(ControlAction.Opened);
+    }
+
+    // The one "open this session" rule (SessionOpenRouting, docs/remembar-sessions-proposal.md): a session Perch
+    // holds shows its view, one running anywhere else is brought forward rather than resumed a second time, and only
+    // one nobody runs opens, in a session window or a new terminal as asked.
+    private ControlAction OpenOrFocus(string sessionId, string cwd, SessionOpenTarget target, MonitorGeometry? origin = null)
+    {
+        bool perchHolds = _perchSessions.Any(s => s.SessionId == sessionId);
+        var live = _lastSessions.FirstOrDefault(s => s.SessionId == sessionId && !s.IsDormant);
+        switch (SessionOpenRouting.Decide(perchHolds, live is not null, target))
+        {
+            case SessionOpenRoute.Focus:
+                return FocusSessionCore(live!);
+            case SessionOpenRoute.OpenTerminal:
+                return TryReopenSession(cwd, sessionId) ? ControlAction.Terminal : ControlAction.Copied;
+            case SessionOpenRoute.ShowPerchView:
+                OpenSessionResume(sessionId, cwd, origin);
+                return ControlAction.Focused;
+            default:
+                OpenSessionResume(sessionId, cwd, origin);
+                return ControlAction.Opened;
+        }
+    }
+
+    // Requests that need the live session list (a resume must know whether its session is running) wait for the
+    // monitor's first scan, which lands a moment after start-up. Capped, so a scan that never comes can't swallow them.
+    private bool _firstScanDone;
+    private List<Action>? _afterFirstScan;
+    private IDisposable? _firstScanCap;
+    private static readonly TimeSpan FirstScanCap = TimeSpan.FromSeconds(5);
+
+    private void AfterFirstScan(Action action)
+    {
+        if (_firstScanDone)
+        {
+            action();
+            return;
+        }
+        (_afterFirstScan ??= []).Add(action);
+        _firstScanCap ??= DispatcherTimer.RunOnce(FlushFirstScan, FirstScanCap);
+    }
+
+    private void FlushFirstScan()
+    {
+        if (_firstScanDone) return;
+        _firstScanDone = true;
+        _firstScanCap?.Dispose();
+        _firstScanCap = null;
+        var queued = _afterFirstScan;
+        _afterFirstScan = null;
+        if (queued is null) return;
+        foreach (var a in queued)
+        {
+            try { a(); }
+            catch (Exception ex) { LaunchLog.Write($"queued session request failed: {ex.Message}"); }
+        }
     }
 
     // The reward for long-pressing the brand mark: the arcade chooser. It hands off to one of the three toys
@@ -3813,13 +3908,17 @@ public partial class App : Application
     // copying the command so the user can paste it wherever they like.
     // The terminal runs under the config dir that owns the transcript: a session from a non-primary account resumed
     // under the primary's CLAUDE_CONFIG_DIR finds no such session.
-    private void ReopenSession(string cwd, string sessionId)
+    private void ReopenSession(string cwd, string sessionId) => TryReopenSession(cwd, sessionId);
+
+    // ReopenSession, saying which happened: true for a terminal launched, false for the command copied instead.
+    private bool TryReopenSession(string cwd, string sessionId)
     {
         var terminal = _appSettings?.ReopenTerminal ?? TerminalApp.Auto;
         var configDir = TranscriptLocator.ResumeConfigRoot(sessionId, cwd);
         LaunchLog.Write($"switcher reopen: {TranscriptLocator.DescribeResume(sessionId, cwd)}");
-        if (!PlatformServices.SessionLauncher.Reopen(cwd, sessionId, terminal, configDir))
-            CopyResumeCommand(sessionId);
+        if (PlatformServices.SessionLauncher.Reopen(cwd, sessionId, terminal, configDir)) return true;
+        CopyResumeCommand(sessionId);
+        return false;
     }
 
     // The centred window listing every daemon worker, opened from the overlay strip's "show +N more"

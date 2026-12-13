@@ -139,6 +139,86 @@ public class ControlProtocolTests
         Assert.Null(i!.PermissionMode);          // but the unknown mode is dropped, as claude would refuse it
     }
 
+    // ---- docs/remembar-sessions-proposal.md: where a stopped session opens, and what the tray did ----
+
+    [Fact]
+    public void Target_DefaultsToWindow_AndTerminalFlagSetsIt()
+    {
+        var plain = SessionOpenIntent.FromArgs(["--resume", "5b4d131d-dfd4-4103-860c-f5c96094b598"], Here);
+        Assert.Equal(SessionOpenTarget.Window, plain!.Target);
+
+        var term = SessionOpenIntent.FromArgs(["--resume", "5b4d131d-dfd4-4103-860c-f5c96094b598", "--terminal"], Here);
+        Assert.Equal(SessionOpenTarget.Terminal, term!.Target);
+        Assert.Equal("5b4d131d-dfd4-4103-860c-f5c96094b598", term.ResumeId);
+
+        // Before the id, and with -c, too.
+        Assert.Equal(SessionOpenTarget.Terminal, SessionOpenIntent.FromArgs(["--terminal", "-r", "5b4d131d-dfd4"], Here)!.Target);
+        Assert.Equal(SessionOpenTarget.Terminal, SessionOpenIntent.FromArgs(["-c", "--terminal"], Here)!.Target);
+
+        // Alone it asks for nothing: still a plain tray launch.
+        Assert.Null(SessionOpenIntent.FromArgs(["--terminal"], Here));
+    }
+
+    [Fact]
+    public void Target_RoundTrips_AndWindowIsLeftOffTheWire()
+    {
+        var term = new SessionOpenIntent(Here, "abc12345-id", Target: SessionOpenTarget.Terminal);
+        Assert.Contains("\"target\":\"terminal\"", term.ToJson());
+        Assert.Equal(term, SessionOpenIntent.Parse(term.ToJson()));
+
+        var window = new SessionOpenIntent(Here, "abc12345-id");
+        Assert.DoesNotContain("target", window.ToJson());   // an old tray never sees a field it doesn't need
+
+        var cwd = Here.Replace("\\", "\\\\");
+        Assert.Equal(SessionOpenTarget.Window,
+            SessionOpenIntent.Parse($"{{\"cwd\":\"{cwd}\",\"target\":\"window\"}}")!.Target);
+        Assert.Equal(SessionOpenTarget.Window, SessionOpenIntent.Parse($"{{\"cwd\":\"{cwd}\"}}")!.Target);
+    }
+
+    [Theory]
+    [InlineData("\"desktop\"")]    // not yet a target
+    [InlineData("\"Terminal\"")]   // exact names only
+    [InlineData("\"\"")]
+    [InlineData("true")]           // the bool shape the first draft proposed
+    [InlineData("1")]
+    public void Target_AnythingElse_RejectsTheRequest(string target)
+    {
+        var json = $"{{\"cwd\":\"{Here.Replace("\\", "\\\\")}\",\"resume\":\"abc12345-id\",\"target\":{target}}}";
+        Assert.Null(SessionOpenIntent.Parse(json));
+    }
+
+    [Fact]
+    public void Reply_CarriesItsAction()
+    {
+        foreach (var a in Enum.GetValues<ControlAction>())
+        {
+            var reply = new ControlReply(a is not (ControlAction.Failed or ControlAction.NoWindow), "m", a);
+            Assert.Equal(reply, ControlReply.Parse(reply.ToJson()));
+        }
+        Assert.Contains("\"action\":\"no-window\"", new ControlReply(false, "m", ControlAction.NoWindow).ToJson());
+
+        // An older tray sends none; a newer one may send one this build doesn't know. Both read as "no action".
+        Assert.Equal(new ControlReply(true, "Opening in Perch."), ControlReply.Parse("{\"ok\":true,\"message\":\"Opening in Perch.\"}"));
+        Assert.Null(ControlReply.Parse("{\"ok\":true,\"message\":\"x\",\"action\":\"teleported\"}")!.Action);
+        Assert.DoesNotContain("action", new ControlReply(true, "x").ToJson());
+    }
+
+    [Theory]
+    // perchHolds, live, target → route (names, as the enums are internal)
+    [InlineData(true, false, "Window", "ShowPerchView")]
+    [InlineData(true, true, "Window", "ShowPerchView")]
+    [InlineData(true, false, "Terminal", "ShowPerchView")]   // never a terminal on a session Perch holds
+    [InlineData(true, true, "Terminal", "ShowPerchView")]
+    [InlineData(false, true, "Window", "Focus")]
+    [InlineData(false, true, "Terminal", "Focus")]           // running wins over target: no second process
+    [InlineData(false, false, "Window", "OpenWindow")]
+    [InlineData(false, false, "Terminal", "OpenTerminal")]
+    public void Routing_Table(bool perchHolds, bool live, string target, string expected)
+    {
+        Assert.Equal(Enum.Parse<SessionOpenRoute>(expected),
+            SessionOpenRouting.Decide(perchHolds, live, Enum.Parse<SessionOpenTarget>(target)));
+    }
+
     [Fact]
     public void HandoffFile_IsOnlyPerchsOwnTempFile()
     {

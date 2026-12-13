@@ -36,10 +36,12 @@ internal static class CliUsage
           perch -c, --continue        continue the most recent session in this directory
           perch -r, --resume [id]     resume a session by id, or pick one from the recent list
           perch --session-id <id>     resume the session with this id
+                                      (a session that's already running is brought forward instead)
 
         Session options:
           --model <name>              model to start the session with
           --permission-mode <mode>    default | auto | plan | acceptEdits | bypassPermissions
+          --terminal                  resume (or continue) in a new terminal, not a Perch window
 
         Tray:
           perch --tray                start the tray only, without opening a session
