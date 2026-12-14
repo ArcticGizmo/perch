@@ -38,7 +38,10 @@ all (expect no chip and full-width bars).
 Verified so far: unit tests (`LiveSummaryTests`: verdict rules, memory bar arithmetic, rows, rolling window, the
 file-less keep-everything sampler), and the headless render: `resource_summary_*.png` from the sample recording,
 `resource_summary_live_1x.png` + `resource_summary_live.txt` from this machine's real processes (four 1 s ticks),
-and `resource_sensors_1x.png`. **Not yet run live:** the window itself, the 2 s refresh, clicks and the sensor edits.
+and `resource_sensors_1x.png`. The real window is probed too (`resource_window_*.png`, `resource_window.txt`: shown, live
+for 7 s, then Recording and back; `PERCH_RENDER_PROBE=resource-window` runs only that). The first live run crashed
+on open (the hidden Recording timeline painted at width 0 and threw); fixed in 97c0f3a and caught by that probe.
+**Not yet run live since the fix:** the window itself, the 2 s refresh, clicks and the sensor edits.
 
 | # | Do this | Before (main) | After (branch) |
 |---|---|---|---|
