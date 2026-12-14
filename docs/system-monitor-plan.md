@@ -359,8 +359,9 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
   row (`SysMetricsHeight`) only while it shows. Hover, click and right-click do what the chip did ("Temperature row
   shows ▸"). Throttling washes the row and breathes. `TemperatureHistory` (Core, pure, tested) keeps the last 120
   readings (5 s apart) of every plausible sensor, hidden ones included, so hiding a sensor or switching the row's
-  sensor redraws the past; the series follows the same pick as the row (chosen sensor, else hottest visible). The line
-  and fill are built once per change of data or size, never while painting. The 5-second sampler only runs while the
+  sensor redraws the past; the series follows the same pick as the row (chosen sensor, else hottest visible). Whatever has been read spans the whole width
+  (wide gradations at first, tightening until the 120-reading window is full, then the oldest drop off the left). The
+  line and fill are built once per change of data or size, never while painting. The 5-second sampler only runs while the
   row (or the bird, or the monitor) wants it, so the history covers the time it has been on screen.
 - **Temperature on fire** (playful, Whimsy, default on) + **Fire threshold (°C)** (stepper, default 90): where the line
   is at or past the threshold it glows and grows flickering flames (red-orange edge, orange body, yellow core; new fixed

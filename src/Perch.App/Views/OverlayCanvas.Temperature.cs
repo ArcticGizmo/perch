@@ -203,9 +203,11 @@ public partial class OverlayCanvas
 
     private Point TempPoint(Rect r, int i)
     {
-        double step = r.Width / (TemperatureHistory.Capacity - 1);
-        // Right-aligned: the newest reading at the right edge, the line growing leftwards as history fills.
-        double x = r.Right - (_tempSeries.Count - 1 - i) * step;
+        // Whatever has been read so far spans the whole width, oldest at the left and newest at the right, so the graph
+        // starts wide and tightens as readings arrive until the window is full (TemperatureHistory.Capacity), after
+        // which the oldest drops off the left.
+        double step = r.Width / Math.Max(1, _tempSeries.Count - 1);
+        double x = r.Left + i * step;
         var (lo, hi) = _tempRange;
         double y = r.Bottom - Math.Clamp((_tempSeries[i] - lo) / (hi - lo), 0, 1) * r.Height;
         return new Point(x, y);

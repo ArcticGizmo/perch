@@ -171,7 +171,7 @@ over minutes, the flame flicker on screen, and the Settings preview.
 
 | # | Do this | Before | After (branch) |
 |---|---|---|---|
-| 1 | Overlay with System metrics on | A chip beside CPU/RAM | Bars run full width; a third row **TEMP** with a graph and "SoC 82°" at the right. The line starts as a short tick and grows leftwards over 10 minutes |
+| 1 | Overlay with System metrics on | A chip beside CPU/RAM | Bars run full width; a third row **TEMP** with a graph and "SoC 82°" at the right. From the second reading the line spans the whole row, its points spreading out wide and tightening as readings arrive; after 10 minutes (120 readings) the oldest drop off the left |
 | 2 | Hover / click / right-click the row | Same on the chip | Sensor tooltip (+ weather) / Resource monitor / "Temperature row shows ▸", "Show sensors ▸" |
 | 3 | Pick **Disk** from "Temperature row shows" | n/a | The graph redraws from the disk's own past readings at once, not from empty |
 | 4 | Run a long build (`dotnet build perch.slnx --no-incremental` a few times) until the hottest sensor passes 90 °C | n/a | The part of the line past 90 glows and grows flickering flames; the reading turns red |

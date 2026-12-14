@@ -606,6 +606,7 @@ internal static class HeadlessRenderer
                 .Select(t => t.RawName.EndsWith("TSOC") ? t with { PassiveLimitPercent = 62 } : t).ToList() }, null),
             ("chosen", SampleData.Sensors(socC: 80), "disk:0"),
             ("nofire", SampleData.Sensors(socC: 93), null),
+            ("early", SampleData.Sensors(socC: 81), null),
             ("none", Perch.Platform.SensorSnapshot.Empty, null),
         })
         {
@@ -618,7 +619,10 @@ internal static class HeadlessRenderer
             if (sensorSnap.Temperatures.Count > 0)
             {
                 double end = sensorSnap.Temperatures.First(t => t.RawName.EndsWith("TSOC")).Celsius;
-                foreach (var reading in SampleData.SensorHistory(end).SkipLast(1)) tempProbe.UpdateSensors(reading);
+                // "early": only the last 15 readings (just over a minute), to show a young graph spanning the row.
+                var history = SampleData.SensorHistory(end).SkipLast(1);
+                if (name == "early") history = history.TakeLast(15);
+                foreach (var reading in history) tempProbe.UpdateSensors(reading);
             }
             tempProbe.UpdateSensors(sensorSnap with { AtUtc = DateTime.UtcNow.AddSeconds(1) });
             RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1x.png"), 96);
