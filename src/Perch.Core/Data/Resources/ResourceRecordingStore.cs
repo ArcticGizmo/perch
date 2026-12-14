@@ -11,7 +11,13 @@ public static class ResourceRecordingStore
     private const string Extension = ".jsonl";
 
     public static string Directory =>
-        Path.Combine(Path.GetDirectoryName(AppSettings.SettingsFilePath) ?? Path.GetTempPath(), "diagnostics");
+        _redirect ?? Path.Combine(Path.GetDirectoryName(AppSettings.SettingsFilePath) ?? Path.GetTempPath(), "diagnostics");
+
+    private static string? _redirect;
+
+    /// <summary>Points the store somewhere else for the rest of the process: the headless renderer records into its
+    /// output folder, so a probe never writes into (or prunes) the user's own recordings.</summary>
+    public static void RedirectTo(string directory) => _redirect = directory;
 
     public static string NewFilePath(DateTime localNow) =>
         Path.Combine(Directory, Prefix + localNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + Extension);
@@ -39,6 +45,28 @@ public static class ResourceRecordingStore
         foreach (var old in List(directory).Skip(keep))
         {
             try { old.Delete(); } catch { }
+        }
+    }
+
+    /// <summary>Deletes one saved recording. Only a recording file directly in the store's folder is touched, never
+    /// another path the caller hands in. False when it isn't one, or couldn't be deleted.</summary>
+    public static bool Delete(string path, string? directory = null)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            var dir = Path.GetFullPath(directory ?? Directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!string.Equals(file.DirectoryName, dir, StringComparison.OrdinalIgnoreCase)
+                || !file.Name.StartsWith(Prefix, StringComparison.Ordinal)
+                || !file.Name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)
+                || !file.Exists)
+                return false;
+            file.Delete();
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

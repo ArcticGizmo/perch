@@ -40,6 +40,8 @@ internal static class HeadlessRenderer
         // initial TextChanged) once saved throwaway defaults over the real settings file, which wiped the
         // developer's settings and re-ran the first-run Quick Start.
         AppSettings.DisablePersistence();
+        // Recordings the window probe starts go to the output folder, never the user's diagnostics folder.
+        Perch.Data.Resources.ResourceRecordingStore.RedirectTo(Path.Combine(outDir, "diagnostics"));
         // The statusline designer window Saves its profile library on close; posing it here must not write
         // over a real statusline.json (same hazard AppSettings.DisablePersistence guards against).
         Perch.Statusline.StatuslineStore.DisablePersistence();
@@ -918,6 +920,14 @@ internal static class HeadlessRenderer
             ]);
             // The biggest group (flat, heaviest first) and the first small one with a tree, if any.
             if (liveSummary?.Groups.FirstOrDefault() is { } firstGroup) liveView.Expand(firstGroup.Group.Key);
+            // A big group opened past "+N more", then closed again by "Show fewer" is the same as the first render.
+            if (liveSummary?.Groups.FirstOrDefault(g => g.Procs.Count > 12) is { } bigGroup)
+            {
+                var allView = new LiveSummaryView { Width = 820 };
+                allView.SetSummary(liveSummary);
+                allView.ExpandAll(bigGroup.Group.Key);
+                RenderControl(allView, Path.Combine(outDir, "resource_summary_live_all_1x.png"), 96);
+            }
             if (liveSummary?.Groups.FirstOrDefault(g => g.Procs.Count is > 1 and <= 12 && g.Procs.Any(p => p.Depth > 0)) is { } treeGroup)
                 liveView.Expand(treeGroup.Group.Key);
             RenderControl(liveView, Path.Combine(outDir, "resource_summary_live_1x.png"), 96);
@@ -2087,6 +2097,12 @@ internal static class HeadlessRenderer
             Pump(2, "resource_window_recording_1x.png");
             w.ShowPageForRender("Summary");
             Pump(3, "resource_window_summary_again_1x.png");
+            // Start a recording (it switches to the Recording page), then go back to Live while it runs.
+            w.ToggleRecordingForRender();
+            Pump(6, "resource_window_recording_live_1x.png");
+            w.ShowPageForRender("Summary");
+            Pump(5, "resource_window_live_while_recording_1x.png");
+            w.ToggleRecordingForRender();
             w.Close();
             sensors.Dispose();
 

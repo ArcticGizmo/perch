@@ -135,3 +135,28 @@ running alongside Docker, Docker stopped while WSL runs, and Docker Desktop on i
 | 6 | Quit Docker Desktop, `wsl --shutdown`, keep the monitor open | n/a | The Docker / WSL row loses the VM panel (no `vmmemWSL`); **no distro starts** (`wsl -l -v` still shows Stopped) |
 | 7 | Start only an Ubuntu distro (`wsl -d Ubuntu`), leave Docker stopped | n/a | The panel reads "read via Ubuntu", no containers section; nothing about Docker |
 | 8 | Close the monitor | n/a | No more `wsl.exe` spawns (Process Explorer / Task Manager: none every 30 s) |
+
+## Follow-up: delete a recording
+
+Verified so far: unit tests (`ResourceRecordingStoreTests`: deletes only that file, refuses other files, nested and
+`..` paths). **Not yet run live:** the menu itself (the headless harness can't open a flyout and click it).
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Resource monitor → **Recordings ▾** | Recordings listed, no delete | Each recording has a muted ✕ at its end; hovering it turns it red with a "Delete this recording" tooltip |
+| 2 | Click a recording's text | Loads it | Still loads it (the ✕ isn't hit) |
+| 3 | Click an older recording's ✕ | n/a | Menu closes; "Delete recording" asks; **Keep** leaves it; **Delete** removes it, the status line says "Deleted the recording from …", and it's gone from the menu and from **Show folder** |
+| 4 | Load a recording, then delete that same one | n/a | The Recording page empties ("Not recording") |
+| 5 | Start a recording | n/a | The Recordings button is disabled, so nothing can be deleted mid-write |
+
+## Feedback round: "+N more", back to live
+
+Verified so far: the window probe starts a recording, switches to **Live** and captures it updating while the
+recording runs (`resource_window_live_while_recording_1x.png`; the probe records into its own output folder, not
+yours); the render harness opens a big group past "+N more" (`resource_summary_live_all_1x.png`).
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Live → open a group with more than 12 processes (Windows, or a session running tests) | "+20 more" is plain text | "+20 more" highlights on hover; a click lists every process; the last row then reads **Show fewer** and collapses it |
+| 2 | Same on the Docker / WSL row's container list (more than 10 containers) | "+4 more, 14 MB" plain | Expands and collapses the same way |
+| 3 | **Start recording** | Switched to Recording; "Summary" didn't read as the way back | The first tab is **Live** (tooltip: keeps running while you record); clicking it shows the live view updating while the recording carries on (the status line still says ● Recording) |

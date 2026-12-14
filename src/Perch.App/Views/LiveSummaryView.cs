@@ -22,6 +22,9 @@ internal sealed class LiveSummaryView : Control
 
     private LiveSummary? _summary;
     private readonly HashSet<string> _expanded = new();
+    // Lists opened past their first rows by a click on "+N more" (keys: "procs:<group>", "containers:<group>").
+    private readonly HashSet<string> _showAll = new();
+    private const string MoreKey = "more:";
     private readonly List<(Rect hit, string key)> _rowHits = new();
     private readonly List<(Rect hit, ResourceProc proc)> _procHits = new();
 
@@ -70,6 +73,13 @@ internal sealed class LiveSummaryView : Control
         _expanded.Add(groupKey);
         InvalidateMeasure();
         InvalidateVisual();
+    }
+
+    /// <summary>Opens a group and its whole process list, past "+N more" (the render harness).</summary>
+    internal void ExpandAll(string groupKey)
+    {
+        _showAll.Add("procs:" + groupKey);
+        Expand(groupKey);
     }
 
     private static Color SegmentColor(MemorySegment s, Func<string, Color> group) => s.Kind switch
@@ -411,7 +421,9 @@ internal sealed class LiveSummaryView : Control
                 ? g.Procs
                 : g.Procs.OrderByDescending(p => p.Sample.Cpu / 100.0 + (s.RamTotal > 0 ? (double)p.Sample.Memory / s.RamTotal : 0))
                     .Select(p => p with { Depth = 0 });
-            foreach (var p in procs.Take(maxProcs))
+            string procsKey = "procs:" + g.Group.Key;
+            bool allProcs = _showAll.Contains(procsKey);
+            foreach (var p in allProcs ? procs : procs.Take(maxProcs))
             {
                 if (ctx is not null) _procHits.Add((new Rect(0, y, width, procH), p.Proc));
                 if (ctx is not null) PaintProc(ctx, p, y, procH, cpuX, memX, g,
@@ -419,12 +431,7 @@ internal sealed class LiveSummaryView : Control
                 y += procH;
             }
             if (g.Procs.Count > maxProcs)
-            {
-                if (ctx is not null)
-                    OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text($"+{g.Procs.Count - maxProcs} more", SmallSize, Palette.MutedBrush),
-                        Pad + 34, y + procH / 2);
-                y += procH;
-            }
+                y = MoreRow(ctx, procsKey, allProcs ? "Show fewer" : $"+{g.Procs.Count - maxProcs} more", y, width, procH, Pad + 34);
             if (g.Vm is { } vm)
                 y = DrawVm(ctx, vm, y, width, cpuX, memX, procH,
                     _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent);
@@ -462,7 +469,21 @@ internal sealed class LiveSummaryView : Control
 
     // Under the open Docker / WSL row: the VM's memory as a bar (containers, other Linux processes, file cache, kernel,
     // freed but not returned), the containers with their CPU and memory, and the autoMemoryReclaim advice.
-    private static double DrawVm(DrawingContext? ctx, VmBreakdown vm, double y, double width, double cpuX, double memX,
+    // "+N more" / "Show fewer": a link-coloured line whose whole band toggles the list.
+    private double MoreRow(DrawingContext? ctx, string key, string text, double y, double width, double h, double x)
+    {
+        if (ctx is not null)
+        {
+            var band = new Rect(0, y, width, h);
+            bool hot = _hover is { } hv && band.Contains(hv);
+            if (hot) ctx.FillRectangle(Palette.OverlayRowHoverBrush, band);
+            OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(text, SmallSize, hot ? Palette.AccentBrush : Palette.MutedBrush), x, y + h / 2);
+            _rowHits.Add((band, MoreKey + key));
+        }
+        return y + h;
+    }
+
+    private double DrawVm(DrawingContext? ctx, VmBreakdown vm, double y, double width, double cpuX, double memX,
         double rowH, Color color)
     {
         double x0 = Pad + 34, inner = width - Pad - x0;
@@ -526,7 +547,9 @@ internal sealed class LiveSummaryView : Control
                 SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
             ctx?.DrawText(head, new Point(x0, y + 2));
             y += head.Height + 6;
-            foreach (var c in snap.Containers.Take(MaxContainers))
+            string containersKey = "containers:" + vm.VmProcess;
+            bool allContainers = _showAll.Contains(containersKey);
+            foreach (var c in allContainers ? snap.Containers : snap.Containers.Take(MaxContainers))
             {
                 if (ctx is not null)
                 {
@@ -550,10 +573,8 @@ internal sealed class LiveSummaryView : Control
             if (snap.Containers.Count > MaxContainers)
             {
                 var rest = snap.Containers.Skip(MaxContainers).ToList();
-                if (ctx is not null)
-                    OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text($"+{rest.Count} more, {ResourceFormat.Bytes(rest.Sum(c => c.Memory))}",
-                        SmallSize, Palette.MutedBrush), x0 + 14, y + rowH / 2);
-                y += rowH;
+                y = MoreRow(ctx, containersKey, allContainers ? "Show fewer" : $"+{rest.Count} more, {ResourceFormat.Bytes(rest.Sum(c => c.Memory))}",
+                    y, width, rowH, x0 + 14);
             }
         }
 
@@ -704,7 +725,12 @@ internal sealed class LiveSummaryView : Control
         foreach (var (hit, key) in _rowHits)
         {
             if (!hit.Contains(point.Position)) continue;
-            if (!_expanded.Remove(key)) _expanded.Add(key);
+            if (key.StartsWith(MoreKey, StringComparison.Ordinal))
+            {
+                var list = key[MoreKey.Length..];
+                if (!_showAll.Remove(list)) _showAll.Add(list);
+            }
+            else if (!_expanded.Remove(key)) _expanded.Add(key);
             InvalidateMeasure();
             InvalidateVisual();
             e.Handled = true;

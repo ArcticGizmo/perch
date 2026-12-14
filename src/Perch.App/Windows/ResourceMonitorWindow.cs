@@ -2,9 +2,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Perch.Avalonia.Theming;
 using Perch.Avalonia.Views;
 using Perch.Data;
@@ -128,7 +130,10 @@ internal sealed class ResourceMonitorWindow : Window
         });
         _recordings = ToolbarButton("Recordings ▾", ShowRecordingsMenu);
 
-        _summaryTab = ToolbarButton("Summary", () => ShowPage(Page.Summary));
+        // "Live", not "Summary": starting a recording switches to the Recording page, and the way back to the live view
+        // has to read as one.
+        _summaryTab = ToolbarButton("Live", () => ShowPage(Page.Summary));
+        ToolTip.SetTip(_summaryTab, "What's using the machine right now. Keeps running while you record.");
         _overviewTab = ToolbarButton("Recording", () => ShowPage(Page.Recording));
         _hooksTab = ToolbarButton("Hooks", () => ShowPage(Page.Hooks));
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _summaryTab, _overviewTab, _hooksTab } };
@@ -770,6 +775,8 @@ internal sealed class ResourceMonitorWindow : Window
     /// <summary>The render harness pauses and resumes the Summary.</summary>
     internal void SetPausedForRender(bool paused) => SetPaused(paused);
 
+    internal void ToggleRecordingForRender() => ToggleRecording();
+
     private void ShowPage(Page page, string? focusHook = null)
     {
         _page = page;
@@ -827,17 +834,46 @@ internal sealed class ResourceMonitorWindow : Window
         var files = ResourceRecordingStore.List();
         if (files.Count == 0)
             items.Add(new MenuItem { Header = "No saved recordings", IsEnabled = false });
+        MenuFlyout? flyout = null;
         foreach (var file in files)
         {
             string started = ResourceRecordingStore.StartedAt(file) is { } at ? at.ToString("ddd d MMM, HH:mm:ss") : file.Name;
             bool current = string.Equals(file.FullName, _recording?.FilePath, StringComparison.OrdinalIgnoreCase);
+            var path = file.FullName;
+
+            // A "✕" at the row's end deletes it. It's a plain Border, not a Button, so the press reaches the menu item
+            // as usual and the item's one Click decides: a press that started on the ✕ deletes, anywhere else loads.
+            var glyph = new TextBlock { Text = "✕", FontSize = 11, Foreground = Palette.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+            var delete = new Border
+            {
+                Child = glyph, Padding = new Thickness(6, 2), Margin = new Thickness(16, 0, 0, 0), CornerRadius = new CornerRadius(4),
+                Background = Brushes.Transparent, [DockPanel.DockProperty] = Dock.Right,
+            };
+            ToolTip.SetTip(delete, "Delete this recording");
+            delete.PointerEntered += (_, _) => { glyph.Foreground = Palette.ErrorBrush; delete.Background = Palette.OverlayRowHoverBrush; };
+            delete.PointerExited += (_, _) => { glyph.Foreground = Palette.MutedBrush; delete.Background = Brushes.Transparent; };
+            bool deletePressed = false;
             var item = new MenuItem
             {
-                Header = $"{started}  ({ResourceFormat.Bytes(file.Length)})",
+                Header = new DockPanel
+                {
+                    LastChildFill = true,
+                    Children = { delete, new TextBlock { Text = $"{started}  ({ResourceFormat.Bytes(file.Length)})", VerticalAlignment = VerticalAlignment.Center } },
+                },
                 ToggleType = MenuItemToggleType.Radio, IsChecked = current,
             };
-            var path = file.FullName;
-            item.Click += (_, _) => Load(path);
+            item.AddHandler(PointerPressedEvent, (_, e) => deletePressed = e.Source is Visual v && (ReferenceEquals(v, delete) || delete.IsVisualAncestorOf(v)),
+                RoutingStrategies.Tunnel);
+            item.Click += (_, _) =>
+            {
+                if (deletePressed)
+                {
+                    deletePressed = false;
+                    flyout?.Hide();
+                    _ = DeleteRecordingAsync(path, started);
+                }
+                else Load(path);
+            };
             items.Add(item);
         }
         items.Add(new Separator());
@@ -852,7 +888,33 @@ internal sealed class ResourceMonitorWindow : Window
             catch { }
         };
         items.Add(folder);
-        new MenuFlyout { ItemsSource = items, Placement = PlacementMode.BottomEdgeAlignedRight }.ShowAt(_recordings);
+        flyout = new MenuFlyout { ItemsSource = items, Placement = PlacementMode.BottomEdgeAlignedRight };
+        flyout.ShowAt(_recordings);
+    }
+
+    // Asks, then deletes one saved recording. The Recordings menu is disabled while recording, so the file being
+    // written is never offered; the one open on the Recording page can be, and the page empties with it.
+    private async Task DeleteRecordingAsync(string path, string started)
+    {
+        bool ok = await ConfirmDialog.ShowAsync(this, "Delete recording",
+            $"Delete the recording from {started}? Its file is removed from disk; this can't be undone.", "Delete", "Keep");
+        if (!ok || _recorder is { IsRecording: true }) return;
+        if (!ResourceRecordingStore.Delete(path))
+        {
+            _status.Text = "Couldn't delete that recording.";
+            _status.Foreground = Palette.WarnBrush;
+            return;
+        }
+        if (string.Equals(path, _recording?.FilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            _recording = null;
+            _analysis = null;
+            _cursor = -1;
+            _selected = null;
+            Refresh();
+        }
+        _status.Text = $"Deleted the recording from {started}.";
+        _status.Foreground = Palette.MutedBrush;
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

@@ -176,7 +176,8 @@ section with before/after prompts, then a review stop with the user.
 
 Built (checkpoint 2). As built:
 
-- **Summary** tab, first and default: Summary | Recording (the old Overview) | Hooks. Starting a recording or
+- **Summary** tab, first and default: Live | Recording (the old Overview) | Hooks (the tab was "Summary" until the
+  user couldn't find the way back from a recording: it now reads **Live**). Starting a recording or
   loading one switches to Recording.
 - **No new sampler class:** `ResourceRecorder` takes a null file path for a live, file-less run (`IsLive`, never
   auto-stops) and `KeepAllProcesses`, so every process is in every tick (a group is only complete when all of it is:
@@ -355,12 +356,12 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
 
 Revisit after SM5. Default answer: offer to open WPR/RAMMap when a kernel-pool or overhead-growth finding fires.
 
-## Follow-ups (not yet scheduled)
+## Follow-ups
 
-- **Delete a recording.** The Recordings menu lists saved recordings but can't remove one; only the keep-newest-20
-  retention ever deletes. Add a delete action (per recording in the Recordings menu, with a confirm, and for the one
-  currently open), removing the `.jsonl` from `ResourceRecordingStore.Directory`. Never offered while that recording
-  is being written.
+- **Delete a recording.** Built: each recording in the Recordings menu has a "✕" at its end (red on hover); a confirm,
+  then `ResourceRecordingStore.Delete`, which only removes a `resources-*.jsonl` directly in the store's folder. The
+  menu is disabled while recording, so the file being written is never offered; deleting the one open on the
+  Recording page empties the page. The keep-newest-20 retention is unchanged.
 
 ## Settings added
 
