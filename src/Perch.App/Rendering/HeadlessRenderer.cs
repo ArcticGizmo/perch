@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
@@ -62,6 +62,12 @@ internal static class HeadlessRenderer
         // Register the imported palettes too, so `render <dir> nord-dark` (etc.) resolves them.
         Perch.Theming.ThemeCatalog.RegisterImported(Theming.PaletteImport.All());
         Theming.Palette.Apply(Perch.Theming.ThemeCatalog.Resolve(themeId, null));
+
+        // The real Resource monitor window, shown and left to run its live sampler for a few seconds: the window's
+        // whole open path (newest recording loaded in the background, live ticks, sensors) under a real layout.
+        // PERCH_RENDER_PROBE=resource-window renders only this, for a quick loop.
+        RenderResourceWindow(outDir);
+        if (Environment.GetEnvironmentVariable("PERCH_RENDER_PROBE") == "resource-window") return 0;
 
         var canvas = new OverlayCanvas();
         canvas.SetShowPullRequests(true);
@@ -1969,6 +1975,42 @@ internal static class HeadlessRenderer
         }
         if (SampleData.Sessions().Any(s => s.IsDesktop))
             c.SetOriginIcon(OverlayCanvas.DesktopOriginKey, provider.GetIconFile("Claude", null, null, 32));    }
+
+    private static void RenderResourceWindow(string outDir)
+    {
+        var log = new List<string>();
+        try
+        {
+            var sensors = new SensorMonitorHost(PlatformServices.SensorReader);
+            var w = new Windows.ResourceMonitorWindow(sensors, new AppSettings(), () => { }) { Width = 1180, Height = 880 };
+            w.Show();
+            void Pump(double seconds, string png)
+            {
+                for (var until = DateTime.UtcNow.AddSeconds(seconds); DateTime.UtcNow < until; Thread.Sleep(50))
+                    Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                if (w.CaptureRenderedFrame() is { } frame)
+                {
+                    using var fs = File.Create(Path.Combine(outDir, png));
+                    frame.Save(fs);
+                }
+                log.Add($"{png}: ok");
+            }
+            Pump(7, "resource_window_summary_1x.png");
+            w.ShowPageForRender("Recording");
+            Pump(2, "resource_window_recording_1x.png");
+            w.ShowPageForRender("Summary");
+            Pump(3, "resource_window_summary_again_1x.png");
+            w.Close();
+            sensors.Dispose();
+        }
+        catch (Exception ex)
+        {
+            log.Add(ex.ToString());
+        }
+        File.WriteAllLines(Path.Combine(outDir, "resource_window.txt"), log);
+    }
 
     private static void RenderControl(Control control, string path, double dpi)
     {

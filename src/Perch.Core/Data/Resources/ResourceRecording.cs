@@ -1,4 +1,4 @@
-﻿namespace Perch.Data.Resources;
+namespace Perch.Data.Resources;
 
 /// <summary>
 /// A resource recording in memory, built record by record: from the recorder while it runs, or from a file.

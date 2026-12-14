@@ -116,6 +116,9 @@ internal sealed class ResourceTimelineView : Control
 
     public override void Render(DrawingContext ctx)
     {
+        // A hidden page's view still gets Render calls before it has ever been laid out (Avalonia paints dirty
+        // visuals whether or not they show): nothing to paint at zero width, and the layout maths assumes room.
+        if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
         ctx.FillRectangle(Palette.SurfaceSunkenBrush, new Rect(Bounds.Size));
         Draw(ctx, Bounds.Width);
     }
@@ -202,7 +205,8 @@ internal sealed class ResourceTimelineView : Control
             ctx.DrawLine(OverlayDraw.Pen(Palette.TitleBrush, 1.5), new Point(cx, cpuTop - 2), new Point(cx, bottom));
             var at = OverlayDraw.Text(a.Recording.Ticks[_cursor].AtUtc.ToLocalTime().ToString("HH:mm:ss"), LabelSize,
                 Palette.TitleBrush, FontWeight.SemiBold);
-            double tx = Math.Clamp(cx - at.Width / 2, _plotLeft, _plotLeft + _plotWidth - at.Width);
+            // Max(): a label wider than the plot would make Clamp's max fall below its min, which throws.
+            double tx = Math.Clamp(cx - at.Width / 2, _plotLeft, Math.Max(_plotLeft, _plotLeft + _plotWidth - at.Width));
             var bg = new Rect(tx - 4, memTop - ChartGap + 3, at.Width + 8, at.Height + 2);
             OverlayDraw.Panel(ctx, bg, Palette.FormBgBrush, border, 4);
             ctx.DrawText(at, new Point(tx, bg.Y + 1));
@@ -568,7 +572,7 @@ internal sealed class ResourceTimelineView : Control
         {
             int tick = (int)Math.Round((double)i * (ticks.Count - 1) / (labels - 1));
             var t = OverlayDraw.Text(ticks[tick].AtUtc.ToLocalTime().ToString(format), LabelSize, Palette.MutedBrush);
-            double x = Math.Clamp(XOf(a, tick) - t.Width / 2, _plotLeft, _plotLeft + _plotWidth - t.Width);
+            double x = Math.Clamp(XOf(a, tick) - t.Width / 2, _plotLeft, Math.Max(_plotLeft, _plotLeft + _plotWidth - t.Width));
             ctx.DrawText(t, new Point(x, y));
         }
     }

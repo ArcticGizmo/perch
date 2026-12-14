@@ -1,4 +1,4 @@
-﻿using Perch.Avalonia.Views;
+using Perch.Avalonia.Views;
 using Perch.Data;
 using Perch.Data.Hypertree;
 using Perch.Data.Remembar;

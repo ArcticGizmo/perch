@@ -80,6 +80,9 @@ internal sealed class LiveSummaryView : Control
 
     public override void Render(DrawingContext ctx)
     {
+        // A hidden page's view still gets Render calls before it has ever been laid out (Avalonia paints dirty
+        // visuals whether or not they show): nothing to paint at zero width, and the layout maths assumes room.
+        if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
         ctx.FillRectangle(Palette.FormBgBrush, new Rect(Bounds.Size));
         Draw(ctx, Bounds.Width);
     }

@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -656,6 +656,9 @@ internal sealed class ResourceMonitorWindow : Window
             : path;
         return File.Exists(local) ? local : null;
     }
+
+    /// <summary>The render harness switches pages by name (Summary, Recording, Hooks).</summary>
+    internal void ShowPageForRender(string page) => ShowPage(Enum.Parse<Page>(page));
 
     private void ShowPage(Page page, string? focusHook = null)
     {
