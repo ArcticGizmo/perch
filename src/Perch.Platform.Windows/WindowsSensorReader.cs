@@ -62,7 +62,7 @@ public sealed class WindowsSensorReader : ISensorReader
 
     // ── GPU memory (DXGI + PDH) ──────────────────────────────────────────────────
 
-    private readonly record struct DxgiAdapter(string Luid, string Name, long Dedicated, long Shared);
+    private readonly record struct DxgiAdapter(string Luid, string Name, long Dedicated, long Shared, string Identity);
     private List<DxgiAdapter>? _dxgi;
     private IntPtr _gpuQuery, _gpuDedicated, _gpuShared;
     private IntPtr _gpuDetailQuery, _gpuEngine, _gpuProcCommitted;
@@ -75,6 +75,7 @@ public sealed class WindowsSensorReader : ISensorReader
 
         var dedicatedUsed = new Dictionary<string, long>();
         var sharedUsed = new Dictionary<string, long>();
+        var counterLuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!_gpuFailed)
         {
             if (_gpuQuery == IntPtr.Zero)
@@ -86,7 +87,10 @@ public sealed class WindowsSensorReader : ISensorReader
             }
             if (!_gpuFailed && PdhCollectQueryData(_gpuQuery) == 0)
             {
-                Sum(ReadArray(_gpuDedicated), dedicatedUsed);
+                var dedicatedArray = ReadArray(_gpuDedicated);
+                foreach (var name in dedicatedArray.Keys)
+                    if (GpuCounters.Parse(name) is { Pid: null } i) counterLuids.Add(i.Luid);
+                Sum(dedicatedArray, dedicatedUsed);
                 Sum(ReadArray(_gpuShared), sharedUsed);
             }
         }
@@ -111,7 +115,9 @@ public sealed class WindowsSensorReader : ISensorReader
             }
         }
 
-        var adapters = _dxgi.Select(a => new GpuMemoryAdapter(a.Luid, a.Name, a.Dedicated,
+        // A shadow listing of a GPU DXGI already gave (a DisplayLink dock adds one) would double its memory.
+        var real = GpuCounters.RealAdapters(_dxgi.Select(a => (a.Luid, a.Identity)).ToList(), counterLuids);
+        var adapters = _dxgi.Where(a => real.Contains(a.Luid)).Select(a => new GpuMemoryAdapter(a.Luid, a.Name, a.Dedicated,
             dedicatedUsed.GetValueOrDefault(a.Luid), a.Shared, sharedUsed.GetValueOrDefault(a.Luid),
             adapterUtil.TryGetValue(a.Luid, out var u) ? u : null)).ToList();
         return (adapters, processes);
@@ -150,7 +156,10 @@ public sealed class WindowsSensorReader : ISensorReader
                     uint low = (uint)Marshal.ReadInt32(desc, 296);
                     int high = Marshal.ReadInt32(desc, 300);
                     if (dedicated <= 0 && shared <= 0) continue;
-                    result.Add(new DxgiAdapter(GpuCounters.LuidKey(high, low), name.Length > 0 ? name : "GPU", dedicated, shared));
+                    // Vendor, device, subsystem, revision (offsets 256-268) and the sizes: what a shadow listing repeats.
+                    string identity = $"{(uint)Marshal.ReadInt32(desc, 256):X4}:{(uint)Marshal.ReadInt32(desc, 260):X4}:"
+                                      + $"{(uint)Marshal.ReadInt32(desc, 264):X8}:{(uint)Marshal.ReadInt32(desc, 268):X}:{dedicated}:{shared}";
+                    result.Add(new DxgiAdapter(GpuCounters.LuidKey(high, low), name.Length > 0 ? name : "GPU", dedicated, shared, identity));
                 }
                 finally
                 {

@@ -229,6 +229,12 @@ Built (checkpoint 3). As built:
   type's instances summed, the busiest type is the figure, capped at 100%.
 - **`GpuCounters`** (Core, pure, tested): instance-name parsing (`pid_N_luid_0x…_0x…_phys_0[_eng_N_engtype_X]`), the
   utilisation fold and the per-process join.
+- **Shadow adapters.** DXGI can list one GPU twice: with a DisplayLink dock attached, the dev machine's N1X appears
+  again under a second LUID with the same vendor, device, subsystem, revision and sizes, and no `GPU Adapter Memory`
+  instance. Summed, the two made 64 GB "dedicated", more than the RAM Windows can't see, so the layout called it a
+  discrete card and showed 34 GB of "firmware". `GpuCounters.RealAdapters` keeps, among adapters with the same identity,
+  the ones the counters know (two identical real cards both have instances); with no counters at all it keeps every
+  adapter.
 - **`MemoryLayout`** (Core, pure, tested): installed − visible = hidden RAM; when hidden ≥ 90% of the adapters'
   dedicated size the dedicated memory is a **carve-out** (unified memory), split into in use and free, and the rest
   of hidden is firmware & hardware reserved. Otherwise the card's VRAM is its own and is reported apart.

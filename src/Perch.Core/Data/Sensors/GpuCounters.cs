@@ -81,4 +81,27 @@ public static class GpuCounters
             result[pid] = new GpuProcessUsage(bytes.GetValueOrDefault(pid), utilization.GetValueOrDefault(pid));
         return result;
     }
+
+    /// <summary>
+    /// The adapters worth counting: DXGI can list one GPU twice, the second a shadow with its own LUID (seen on the dev
+    /// machine with a DisplayLink dock attached: the same vendor, device, subsystem, revision and sizes, and no
+    /// <c>GPU Adapter Memory</c> instance). Adding both would double the GPU's memory. So when adapters share an
+    /// identity, keep the ones the kernel's counters know; two identical real cards each have their own instances and
+    /// both stay. With no counter instances at all (counters unavailable), every adapter is kept.
+    /// </summary>
+    /// <param name="adapters">LUID and hardware identity (vendor, device, subsystem, revision, sizes) per adapter.</param>
+    /// <param name="counterLuids">Every LUID with a <c>GPU Adapter Memory</c> instance, whatever its value.</param>
+    public static IReadOnlySet<string> RealAdapters(IReadOnlyList<(string Luid, string Identity)> adapters,
+        IReadOnlySet<string> counterLuids)
+    {
+        var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var twins in adapters.GroupBy(a => a.Identity))
+        {
+            var known = twins.Where(a => counterLuids.Contains(a.Luid)).ToList();
+            if (twins.Count() == 1 || counterLuids.Count == 0) keep.UnionWith(twins.Select(a => a.Luid));
+            else if (known.Count > 0) keep.UnionWith(known.Select(a => a.Luid));
+            else keep.Add(twins.First().Luid);   // none known: count the GPU once
+        }
+        return keep;
+    }
 }

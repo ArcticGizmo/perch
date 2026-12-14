@@ -26,6 +26,28 @@ public sealed class GpuMemoryTests
     }
 
     [Fact]
+    public void A_shadow_listing_of_the_same_gpu_is_dropped()
+    {
+        // The dev machine with a DisplayLink dock: DXGI lists the N1X twice, only one LUID has counters.
+        const string N1X = "10DE:2E03:01091414:A1:34277851136:81156714496";
+        const string Shadow = "luid_0x00000000_0x0005ca88";
+        var counters = new HashSet<string> { Luid, "luid_0x00000000_0x00028cd4" };
+        Assert.Equal([Luid], GpuCounters.RealAdapters([(Luid, N1X), (Shadow, N1X)], counters));
+        Assert.Equal([Luid], GpuCounters.RealAdapters([(Shadow, N1X), (Luid, N1X)], counters));   // order doesn't matter
+
+        // Two identical real cards each have counters: both count.
+        const string Second = "luid_0x00000000_0x00031111";
+        Assert.Equal(2, GpuCounters.RealAdapters([(Luid, N1X), (Second, N1X)], new HashSet<string> { Luid, Second }).Count);
+
+        // A different GPU without counters stays (nothing says it's a shadow); twins with none known count once.
+        Assert.Equal(2, GpuCounters.RealAdapters([(Luid, N1X), (Second, "8086:7D55:0:4:0:1")], new HashSet<string> { Luid }).Count);
+        Assert.Equal([Luid], GpuCounters.RealAdapters([(Luid, N1X), (Shadow, N1X)], new HashSet<string> { "luid_0x00000000_0x00099999" }));
+
+        // Counters unavailable: keep every adapter, as before.
+        Assert.Equal(2, GpuCounters.RealAdapters([(Luid, N1X), (Shadow, N1X)], new HashSet<string>()).Count);
+    }
+
+    [Fact]
     public void Utilization_sums_each_engine_type_then_takes_the_busiest()
     {
         var engines = new Dictionary<string, double>
