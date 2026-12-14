@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
@@ -17,6 +17,7 @@ using Perch.Data;
 using Perch.Data.Hypertree;
 using Perch.Data.Replay;
 using Perch.Data.Resources;
+using Perch.Data.Sensors;
 using Perch.Data.Sprig;
 using Perch.Platform;
 
@@ -70,6 +71,7 @@ internal static class HeadlessRenderer
         ResolveIdeIcons(canvas);   // real host-editor icons for IDE-hosted sample rows (fake paths → vector mark)
         canvas.UpdateUsage(SampleData.OrgUsages());
         canvas.UpdateSystemMetrics(new SystemMetrics(CpuPercent: 37.5, UsedRamBytes: 12_000_000_000, TotalRamBytes: 32_000_000_000));
+        canvas.UpdateSensors(SampleData.Sensors());
         canvas.UpdateSessionMetrics(new Dictionary<string, SessionMetrics>
         {
             ["1234"] = new(CpuPercent: 24.0, RamBytes: 1_800_000_000, ProcessCount: 5),
@@ -582,6 +584,52 @@ internal static class HeadlessRenderer
         emptyProbe.SetHypertree(SampleHypertree());
         RenderControl(emptyProbe, Path.Combine(outDir, "overlay_empty_1x.png"), 96);
         RenderControl(emptyProbe, Path.Combine(outDir, "overlay_empty_1.5x.png"), 144);
+
+        // The temperature chip at each heat level (system-monitor-plan SM1): cool, warm, hot, throttling (the SoC's
+        // passive limit under 100), a user-chosen sensor with a user label, and no sensors at all (bars full width).
+        foreach (var (name, sensorSnap, chosen) in new (string, Perch.Platform.SensorSnapshot, string?)[]
+        {
+            ("cool", SampleData.Sensors(socC: 41) with { Temperatures = SampleData.Sensors(socC: 41).Temperatures.Where(t => t.Source != Perch.Platform.SensorSource.Gpu && !t.RawName.EndsWith("TGPU")).ToList() }, null),
+            ("warm", SampleData.Sensors(socC: 80), null),
+            ("hot", SampleData.Sensors(socC: 93), null),
+            ("throttling", SampleData.Sensors(socC: 97) with { Temperatures = SampleData.Sensors(socC: 97).Temperatures
+                .Select(t => t.RawName.EndsWith("TSOC") ? t with { PassiveLimitPercent = 62 } : t).ToList() }, null),
+            ("chosen", SampleData.Sensors(socC: 80), "disk:0"),
+            ("none", Perch.Platform.SensorSnapshot.Empty, null),
+        })
+        {
+            var tempProbe = new OverlayCanvas();
+            tempProbe.Update([]);
+            tempProbe.UpdateSystemMetrics(SampleData.SystemMetrics());
+            tempProbe.SetSensorPreferences(chosen is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["disk:0"] = "NVMe" },
+                [], chosen);
+            tempProbe.UpdateSensors(sensorSnap);
+            RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1x.png"), 96);
+            if (name == "warm") RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1.5x.png"), 144);
+        }
+
+        // This machine's real sensors, through the platform reader: proves the PDH/NVML/IOCTL interop on this head.
+        {
+            var reader = PlatformServices.SensorReader;
+            var live = reader.Read(includeDisks: true);
+            var sensorLines = new List<string>
+            {
+                $"installed RAM: {ResourceFormat.Bytes(live.InstalledRamBytes)}",
+                $"temperatures: {live.Temperatures.Count} ({ThermalZones.Visible(live.Temperatures).Count} plausible)",
+            };
+            sensorLines.AddRange(live.Temperatures.Select(t =>
+                $"  {t.Id,-24} {t.Celsius,8:0.0} °C  {ThermalZones.Label(t),-28} level={ThermalZones.Level(t)} " +
+                $"passive={t.PassiveLimitPercent?.ToString("0") ?? "-"} warn={t.WarnCelsius?.ToString("0") ?? "-"} crit={t.CriticalCelsius?.ToString("0") ?? "-"}" +
+                (ThermalZones.IsPlausible(t) ? "" : "  (hidden: implausible)")));
+            sensorLines.Add($"gpus: {live.Gpus.Count}");
+            sensorLines.AddRange(live.Gpus.Select(g => $"  {g.Id} {g.Name} temp={g.Celsius} power={g.PowerWatts}W util={g.UtilizationPercent}%"));
+            File.WriteAllLines(Path.Combine(outDir, "sensors_live.txt"), sensorLines);
+            var liveProbe = new OverlayCanvas();
+            liveProbe.Update([]);
+            liveProbe.UpdateSystemMetrics(SampleData.SystemMetrics());
+            liveProbe.UpdateSensors(live);
+            RenderControl(liveProbe, Path.Combine(outDir, "overlay_temperature_live_1x.png"), 96);
+        }
 
         // File links with no imported icon wear a drawn mark: a picture for an image, a folder, and a page for any
         // other file. An app link with no icon still shows its initials.

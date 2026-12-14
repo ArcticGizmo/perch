@@ -18,6 +18,10 @@ public class SettingsRegistryTests
     private static readonly HashSet<string> NotSettings = new()
     {
         nameof(AppSettings.ScratchText),
+        // The temperature chip's sensor preferences: edited from the chip's right-click menu (system-monitor-plan SM1).
+        nameof(AppSettings.SensorLabels),
+        nameof(AppSettings.HiddenSensors),
+        nameof(AppSettings.TemperatureChipSensor),
         // The social region's expand/collapse is UI state toggled by the region's own chevron on the overlay,
         // not a Settings-window control.
         nameof(AppSettings.SocialRegionExpanded),

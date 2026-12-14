@@ -1,4 +1,4 @@
-using Perch.Avalonia.Views;
+﻿using Perch.Avalonia.Views;
 using Perch.Data;
 using Perch.Data.Hypertree;
 using Perch.Data.Remembar;
@@ -234,6 +234,21 @@ internal static class SampleData
                 new Org($"org-{i}") { Name = o.name }, o.u with { Auth = Auth(o.name) }, Active: i < 2))   // first two active, rest idle
             .ToList();
     }
+
+    /// <summary>A sensor reading for the strip's temperature chip: firmware zones (one implausible power "zone"
+    /// the filter must drop), an NVIDIA GPU and an NVMe disk, shaped like the dev machine's.</summary>
+    public static Perch.Platform.SensorSnapshot Sensors(double socC = 80) =>
+        new(DateTime.UtcNow,
+        [
+            new(@"tz:\_TZ.TSOC", @"\_TZ.TSOC", Perch.Platform.SensorSource.ThermalZone, socC, PassiveLimitPercent: 100),
+            new(@"tz:\_TZ.TS1P", @"\_TZ.TS1P", Perch.Platform.SensorSource.ThermalZone, socC - 2, PassiveLimitPercent: 100),
+            new(@"tz:\_TZ.TGPU", @"\_TZ.TGPU", Perch.Platform.SensorSource.ThermalZone, 58, PassiveLimitPercent: 100),
+            new(@"tz:\_TZ.PSOC", @"\_TZ.PSOC", Perch.Platform.SensorSource.ThermalZone, 3899),
+            new("gpu:nvml:0", "NVIDIA RTX Spark N1X", Perch.Platform.SensorSource.Gpu, 57),
+            new("disk:0", "Micron 3500 NVMe 2TB", Perch.Platform.SensorSource.Disk, 39, WarnCelsius: 86, CriticalCelsius: 88),
+        ],
+        [new("gpu:nvml:0", "NVIDIA RTX Spark N1X", 57, 2.03, 4)],
+        128L * 1024 * 1024 * 1024);
 
     /// <summary>Whole-machine CPU + RAM strip reading for the metrics header.</summary>
     public static SystemMetrics SystemMetrics() =>

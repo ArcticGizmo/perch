@@ -1,0 +1,259 @@
+# System monitor: implementation plan
+
+Status: **in progress on branch `system-monitor`. SM1 built (checkpoint 1).** Turns `docs/system-monitor-scope.md` into build steps. The
+scope doc keeps the research (capability matrix, unattributed memory, WSL findings); this doc is the build order,
+the design and the checkpoints.
+
+## Goals
+
+From the user, in priority order:
+
+1. **Point at the culprit.** Opening the Resource monitor should name what is using the machine right now, without
+   starting a recording or scrubbing a chart.
+2. **GPU vs RAM on unified memory.** Say how much of the machine's memory the GPU holds, and how much of it the OS
+   never sees.
+3. **Temperature**, as a chip on the overlay's system metrics strip (shown only while system metrics are on) and
+   in full in the monitor.
+4. **Whimsy on top:** a weather report, a bird that reacts to the heat, and kitchen comparisons plus an
+   achievement. All `playful: true`, so Quiet mode silences them.
+
+The existing recorder, attribution, findings and Hooks page stay. This **improves** the Resource monitor rather than
+replacing it: the live view becomes the landing page and recordings become the way back in time.
+
+## Findings that shape the design
+
+Measured unelevated on the dev machine (NVIDIA RTX Spark N1X, Windows on ARM64), 2026-12-14. These close scope
+open question 2.
+
+| Source | Reading |
+|---|---|
+| `GetPhysicallyInstalledSystemMemory` | **128 GB installed** |
+| `GlobalMemoryStatusEx` / `Win32_ComputerSystem` | **94.48 GB visible to Windows** |
+| Display adapter class key, `HardwareInformation.qwMemorySize` (= DXGI `DedicatedVideoMemory`) | **31.94 GB GPU carve-out** |
+| PDH `GPU Adapter Memory(*)\Dedicated Usage` | 3.56 GB (inside the carve-out) |
+| PDH `GPU Adapter Memory(*)\Shared Usage` | 0.58 GB (inside the 94.48 GB) |
+| Remainder: 128 - 94.48 - 31.94 | ~1.6 GB firmware/other reserved |
+
+So on this machine the unified pool splits cleanly:
+
+- **GPU reserved (carve-out):** 31.9 GB that Windows never sees. "Dedicated" GPU memory lives here. It is *not*
+  part of the 11.5 GB unattributed figure, which settles the scope doc's worry.
+- **GPU shared:** allocated out of the OS's RAM. This one *is* inside in-use memory and is a real band for R9.
+- **Firmware reserved:** whatever is left of installed RAM.
+
+On a discrete-GPU PC the same arithmetic gives "dedicated = VRAM on the card, not in installed RAM", so the model
+needs one flag: does the adapter's dedicated memory come out of installed RAM? DXGI says it with
+`DXGI_ADAPTER_DESC1.DedicatedVideoMemory` + D3D12 `ARCHITECTURE1.UMA`. A cheaper proxy that needs no D3D device:
+if installed - visible ≥ 90% of the adapter's dedicated size, the dedicated pool is carved from installed RAM.
+
+Thermal zones this time (values move): `TSOC` 80 °C, `TS1P` 80, `TUNC` 71, `TS0P` 67, `TS1E` 65, `TS0E` 62, `TGPU`
+58, `TDLA` 57; `PSOC` 3899 and `PSYS` 4120 (not temperatures); `\_SB.TPOL` 0 K (an empty zone). `nvml.dll` is in
+`System32` (ships with the driver).
+
+## Architecture
+
+```
+Perch.Core/Platform/ISensorReader.cs        seam: one best-effort Read() → SensorSnapshot; never throws
+Perch.Core/Data/Sensors/
+  SensorModels.cs        TemperatureReading, GpuAdapterReading, SensorSnapshot
+  ThermalZones.cs        zone id → friendly label, plausibility filter (hides PSOC/PSYS/0 K), heat level
+  SensorMonitor.cs       timer (5 s), gated like MetricsMonitor; disks every 30 s; raises Updated
+  MemoryLayout.cs        installed / visible / GPU reserved / GPU used / shared → ordered bands (pure, tested)
+  WeatherReport.cs       snapshot → forecast line (pure, seeded, tested)        [SM4]
+Perch.Platform.Windows/
+  WindowsSensorReader.cs  PDH thermal zones, NVML (if present), storage temperature IOCTL, DXGI/PDH GPU memory
+Perch.Core/Platform/ISensorReader.cs       also holds NullSensorReader, the macOS head's reader until its phase
+Perch.App/Services/SensorMonitorHost.cs     marshals readings onto the UI thread; feeds overlay + monitor window
+```
+
+### The seam
+
+```csharp
+public enum SensorSource { ThermalZone, Gpu, Disk }
+
+public readonly record struct TemperatureReading(
+    string Id,              // stable key for labels/hide: "tz:\_TZ.TSOC", "gpu:nvml:0", "disk:0"
+    string RawName,         // what the OS calls it
+    SensorSource Source,
+    double Celsius,
+    double? PassiveLimitPercent,   // thermal zones: < 100 means the firmware is throttling
+    double? WarnCelsius, double? CriticalCelsius);  // disks report both
+
+public sealed record GpuAdapterReading(
+    string Id, string Name,
+    long DedicatedBytes, long DedicatedUsedBytes,   // DXGI size, PDH usage
+    long SharedBytes, long SharedUsedBytes,
+    double? UtilizationPercent, double? Celsius, double? PowerWatts);
+
+public sealed record SensorSnapshot(
+    DateTime At,
+    IReadOnlyList<TemperatureReading> Temperatures,
+    IReadOnlyList<GpuAdapterReading> Gpus,
+    long InstalledRamBytes)    // 0 = unknown
+{ public static readonly SensorSnapshot Empty = …; }
+
+public interface ISensorReader : IDisposable
+{
+    SensorSnapshot Read(bool includeDisks);
+}
+```
+
+- **Thermal zones:** one PDH query with wildcard counters `\Thermal Zone Information(*)\High Precision Temperature`
+  (tenths of kelvin; falls back to `Temperature`, whole kelvin) and `\Thermal Zone Information(*)\% Passive Limit`,
+  read with `PdhGetFormattedCounterArrayW`. Same counters the scope measured, no admin.
+- **NVML:** `NativeLibrary.TryLoad("nvml.dll")` once; if it loads and `nvmlInit_v2` succeeds, per device:
+  name, `nvmlDeviceGetTemperature(GPU)`, `nvmlDeviceGetPowerUsage` (mW), `nvmlDeviceGetUtilizationRates`. Absent
+  or failing → never retried this run. NVIDIA only; other vendors get utilisation/memory from PDH and no GPU
+  temperature beyond any `TGPU`-style thermal zone.
+- **Disks:** `\\.\PhysicalDrive0..15` opened with **zero access rights**, `IOCTL_STORAGE_QUERY_PROPERTY`
+  `StorageDeviceTemperatureProperty` (52) for temperatures + warning/critical, `StorageDeviceProperty` (0) for the
+  model name. Every 30 s, not every tick. Only the first sensor (the drive's composite temperature) is reported.
+- **GPU memory (SM3):** DXGI `EnumAdapters1` + `GetDesc1` for sizes and LUIDs (vtable calls, no D3D device), PDH
+  `GPU Adapter Memory(*)` usage matched by LUID, `GPU Engine(*)\Utilization Percentage` summed per adapter.
+- **Installed RAM:** `GetPhysicallyInstalledSystemMemory`.
+
+### Sampling and cost
+
+- `SensorMonitor` runs **only while something shows it**: the overlay chip (system metrics on + temperature on) or
+  the monitor window open. 5 s for zones/GPU (firmware updates zones every few seconds anyway), 30 s for disks.
+- One PDH query object reused for the life of the reader. No process handles. NVML calls are microseconds.
+- Paint never reads a sensor: the canvas keeps the last `SensorSnapshot` and paints from it (CLAUDE.md paint rule).
+
+### Labels, hiding and the chip's sensor
+
+- `ThermalZones.Label(reading)`: `TSOC`→"SoC", `TGPU`→"GPU", `TDLA`→"Accelerator", `TCPU`/`CPUZ`→"CPU",
+  `BAT*`→"Battery", `SKN*`/`TSKN`→"Skin"; anything else keeps its raw name (no guessing `TS0P` = CPU cluster).
+  Disks read "Disk · <model>", NVML devices their own name (NVML also lists NVIDIA's NPU; its short label is "NPU").
+- **Plausibility filter:** hide readings outside −20..150 °C (drops `PSOC`/`PSYS`, the 0 K `TPOL`).
+- `AppSettings.SensorLabels` (id → user label), `AppSettings.HiddenSensors` (ids), `AppSettings.TemperatureChipSensor`
+  (id; null = hottest visible). Not Settings-window controls (`SettingsRegistryTests.NotSettings`); edited from the
+  chip's right-click menu (SM1) and the Summary's sensor list (SM2).
+
+### Heat levels
+
+`ThermalZones.Level(reading)` → Cool / Normal / Warm / Hot / Throttling:
+
+- **Throttling:** `0 < PassiveLimitPercent < 100` (an empty zone reports 0).
+- Disks: Hot at ≥ warning, Throttling at ≥ critical.
+- Otherwise fixed bands: < 45 Cool, < 75 Normal, < 88 Warm, else Hot.
+
+Colours reuse semantic theme roles (no new ones): Cool = idle, Normal = running, Warm = warn, Hot/Throttling = error.
+Every one is already contrast-gated by `PresetContrastTests`.
+
+## Phases
+
+Each phase ends at a **checkpoint**: tests green, headless render checked, a `docs/system-monitor-testing.md`
+section with before/after prompts, then a review stop with the user.
+
+### SM1 Sensors and the overlay temperature chip
+
+- `ISensorReader` + Windows reader (thermal zones, NVML temperature/power, disk temperatures), Mac empty stub,
+  `SensorMonitor`, `SensorMonitorHost`, `PlatformServices.SensorReader`.
+- **The chip:** on the system metrics strip, right of the CPU and RAM bars, spanning both rows: a thermometer glyph
+  and the temperature ("80°"), the sensor's short label beneath, tinted by heat level; throttling pulses. Shown only
+  when **System metrics** is on and the new **Temperature** toggle (default on) is on and at least one sensor
+  reads. With no sensors the bars keep their full width.
+- **Hover** (dwell tooltip): every visible sensor, hottest first, with level colour, plus "throttling" where it
+  applies. **Click** opens the Resource monitor. **Right-click** adds "Temperature chip shows ▸ Hottest / <each
+  sensor>" and "Show sensors ▸ ✓<each sensor>" to the strip's existing menu.
+- Settings: `ShowTemperature` toggle (System & metrics surface, `PreviewTarget.SystemMetrics`), canvas
+  `SetShowTemperature` + `SetSensorPreferences` gates in `OverlaySettingsGates`; `App.ApplyDisplaySettings` (which
+  every settings toggle reaches) and the strip's own toggle set the sampler's demand.
+- Sample data: a `SampleData` sensor snapshot so the preview and `render` show the chip.
+- Tests: `ThermalZones` labels/filter/levels, `SensorMonitor` gating against a fake reader, the storage temperature
+  descriptor parser (pure byte-span parser, fed captured bytes), the PDH instance-name parsing.
+
+**Checkpoint 1:** the chip live on the overlay with real readings; the plan itself.
+
+### SM2 Live Summary: the landing page
+
+- New **Summary** tab, first and default: Summary | Recording (the current Overview) | Hooks.
+- A `LiveSampler` in Core reusing `IProcessTable.Snapshot()`, `ProcessFamilies` and `ResourceAnalysis`
+  attribution against an **in-memory rolling window** (last 5 minutes, no file). Machine counters every 2 s, the
+  process snapshot every 5 s (the recorder's rate, so it can't look like aggressive enumeration).
+- **Verdict line**, computed in Core (`LiveVerdict`, pure, tested): the largest group by its share of the busier
+  resource, e.g. "Chrome is using most of your memory: 9.1 GB across 31 processes" or "Nothing is working hard:
+  CPU 6%, 41% of memory in use". Names a session when a Claude session is the culprit. Ties go to CPU.
+- **Whole-memory bar** (owner-drawn, one measure-or-paint `Draw`): installed RAM split into top groups, kernel,
+  overhead (renamed "Shared and system overhead (estimated)"), free, then the SM3 GPU/firmware bands.
+- **Top groups** list (live): CPU, memory, a 5-minute sparkline each; expanding shows processes. "Record from
+  here" starts a recording seeded with the rolling window.
+- **Sensors panel:** every sensor with label, value, level, sparkline; rename and hide inline.
+- CPU (total + per core), commit, disk and network throughput as compact rows.
+- Headless render surfaces for the Summary from sample data.
+
+**Checkpoint 2:** open the monitor and see the culprit named without recording.
+
+### SM3 GPU and unified memory
+
+- Reader adds `GpuAdapterReading` (DXGI sizes, PDH usage, utilisation) and installed RAM.
+- `MemoryLayout` (pure): Installed = OS visible (in use + free) + GPU reserved (used + free) + firmware reserved,
+  with the UMA proxy above deciding whether dedicated memory sits in installed RAM. Discrete GPUs show their VRAM as
+  a separate bar, never inside RAM.
+- The Summary's memory bar gains the GPU bands; R9's **GPU shared** band moves out of "overhead".
+- **GPU per process:** PDH `GPU Process Memory(*)` and `GPU Engine(*)` by `pid_N`, joined into the live groups, so
+  a group can say "1.2 GB of it GPU". Added to recordings as an optional tick column (older files read as 0).
+- Overhead baseline (from R9): learn the normal level; a finding only when it grows past it.
+
+**Checkpoint 3:** the memory bar shows 128 GB = OS 94.5 + GPU 31.9 + firmware 1.6 on the dev machine.
+
+### SM4 Whimsy
+
+All three behind `playful: true` toggles, default on, silenced by Quiet mode.
+
+- **Perch weather report.** `WeatherReport.Forecast(snapshot, metrics)` → one line, deterministic per reading
+  bucket so it doesn't reshuffle every tick: "Hot and sticky over the SoC at 80°, scattered GPU showers, a cool front
+  from the NVMe at 39°." Phrase tables by heat level, CPU load ("gusty" when busy), memory pressure ("humid").
+  Shown in the chip's tooltip and as the Summary's subtitle.
+- **The bird feels the heat.** The overlay's brand mark gets heat states: Warm = a fanning wing, Hot = a sweat drop,
+  Throttling = panting + a tiny heat shimmer, Cool = a scarf. Drawn as overlays on the existing mark from cached
+  geometry (no per-frame allocation); animation rides the existing 60 ms pulse only while the state is Hot or
+  Throttling. Respects `IMotionPreference` (static pose when reduced motion is on).
+- **Kitchen comparisons + "Sauna".** The Summary's sensor rows carry a quip at milestones (≥ 63 °C "could poach an
+  egg", ≥ 71 "medium-well steak", ≥ 85 "sous-vide setting: done", throttling "the bird has left the sauna").
+  A new achievement **Sauna**: a sensor throttles for the first time while Perch is watching (moment badge, via the
+  achievement framework; see the achievements doc).
+
+**Checkpoint 4:** each whimsy item seen live and with Quiet mode on.
+
+### SM5 Process drill-down (scope R11)
+
+Unelevated, on demand, own-user processes only: per-thread CPU (from the snapshot's `SYSTEM_THREAD_INFORMATION`),
+hot threads' modules (`NtQueryInformationThread` start address → module), memory map summary (`VirtualQueryEx`
+walk: images, mapped files, heaps, stacks, private), working-set composition (`QueryWorkingSetEx`: private vs
+shared), loaded modules. SYSTEM/other-user processes show snapshot data and say more needs admin. Never opens
+lsass or protected processes.
+
+**Checkpoint 5.**
+
+### SM6 WSL and Docker (scope R10)
+
+As scoped: split `vmmem`/`vmmemWSL` into containers (Docker Engine API over `\\.\pipe\docker_engine`), Linux
+processes, file cache, kernel and "freed but not returned", at 30 s or on demand, never starting a stopped VM.
+Advice: `autoMemoryReclaim`.
+
+**Checkpoint 6.**
+
+### Deferred: R6 elevated helper
+
+Revisit after SM5. Default answer: offer to open WPR/RAMMap when a kernel-pool or overhead-growth finding fires.
+
+## Settings added
+
+| Setting | Kind | Where |
+|---|---|---|
+| `ShowTemperature` | toggle, default on | System & metrics; needs System metrics |
+| `TemperatureUnit` | Celsius / Fahrenheit | System & metrics (SM2) |
+| `SensorLabels`, `HiddenSensors`, `TemperatureChipSensor` | not a Settings control | chip menu, Summary |
+| `WeatherReport`, `PerchFeelsTheHeat`, `KitchenThermometer` | toggles, `playful: true` | Fun |
+
+## Risks
+
+- **Firmware variance.** Zone names and units differ by machine; every sensor is optional and the plausibility
+  filter plus user hide cover nonsense values. Machines with no zones show no chip.
+- **NVML in-process.** Loading the vendor DLL into the tray: guarded by `TryLoad`, init failure disables it for
+  the run, `nvmlShutdown` on dispose.
+- **Endpoint security.** Nothing here opens other processes per tick; disk handles carry no access rights. SM5's
+  reads happen only for the process the user picks.
+- **Not live-testable here:** discrete GPUs, AMD/Intel GPUs, x64 thermal zones. Unit tests cover the arithmetic;
+  the testing doc lists what to check on another machine.

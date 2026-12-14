@@ -1737,7 +1737,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
     // Dwell tooltips: hovering an info glyph (thermometer / stuck-warning / task-count / metrics bars)
     // or the usage strip for ~750ms pops a hint. A single timer serves whichever the cursor last
     // settled on; moving to a different (or no) target restarts it and hides the current tip.
-    private enum TipKind { None, Usage, Thermo, Warn, Task, BackgroundTasks, Metrics, Media, Mic, Pr, Jira, Worktree, Dir, Origin, NoteButton, SocialStatus, ReactionSummary, Game, Roost, Recent, Compact, GitHub, Remembar, Todos, FeedHead, FeedMore, SprigLine, SprigRow, Dnd, DockTile }
+    private enum TipKind { None, Usage, Thermo, Warn, Task, BackgroundTasks, Metrics, Media, Mic, Pr, Jira, Worktree, Dir, Origin, NoteButton, SocialStatus, ReactionSummary, Game, Roost, Recent, Compact, GitHub, Remembar, Todos, FeedHead, FeedMore, SprigLine, SprigRow, Dnd, DockTile, Temperature }
     private TipKind _tipKind = TipKind.None;
     private int _tipRow = -1;
     private DispatcherTimer? _dwellTimer;
@@ -2230,8 +2230,10 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
     {
         bool has = _sysMetrics.HasData;
         double top = SystemInfoTop + 2;
-        DrawSysBar(ctx, width, top,                "CPU", has ? _sysMetrics.CpuPercent : null);
-        DrawSysBar(ctx, width, top + BarRowHeight, "RAM", has ? _sysMetrics.RamPercent : null);
+        double barsRight = SysBarsRight(width);
+        DrawSysBar(ctx, barsRight, top,                "CPU", has ? _sysMetrics.CpuPercent : null);
+        DrawSysBar(ctx, barsRight, top + BarRowHeight, "RAM", has ? _sysMetrics.RamPercent : null);
+        DrawTemperatureChip(ctx, width);
 
         // A thin grey rule separating the system strip from the usage strip below — only when the usage strip
         // sits directly beneath it (they may no longer be neighbours once sections are reordered). Floated a
@@ -2244,8 +2246,8 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         }
     }
 
-    private void DrawSysBar(DrawingContext ctx, double width, double rowTop, string caption, double? percent) =>
-        UsageBarRenderer.Draw(ctx, HorizPad, width - HorizPad, rowTop + BarRowHeight / 2,
+    private void DrawSysBar(DrawingContext ctx, double right, double rowTop, string caption, double? percent) =>
+        UsageBarRenderer.Draw(ctx, HorizPad, right, rowTop + BarRowHeight / 2,
             caption, percent, expectedPct: null, stale: false, 10, 10,
             MutedColor, UsageTrackColor, ExpectedMarkColor, BgColor,
             captionW: 46, pctW: 34, trackH: 7);
@@ -4397,6 +4399,10 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         bool overGitHub = HitTestGitHub(p);
         if (overGitHub != _hoveredGitHub) { _hoveredGitHub = overGitHub; InvalidateVisual(); }
 
+        // The temperature chip opens the Resource monitor.
+        bool overTempChip = HitTestTempChip(p);
+        if (overTempChip != _hoveredTempChip) { _hoveredTempChip = overTempChip; InvalidateVisual(); }
+
         // The Remembar strip: the note, the plus and the counters are separate controls.
         bool overRemembar = UpdateRemembarHover(p);
 
@@ -4429,7 +4435,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         Cursor = overResize ? ResizeCursor
             : (ql >= 0 || overHypertree || daemon >= 0 || art >= 0 || mdIcon >= 0 || prIcon >= 0 || jiraIcon >= 0 || wtIcon >= 0 || sprigIcon >= 0 || overUpdate || overDnd
                || overFooter || overNote || overRowNote || media >= 0 || overMicLabel || overSocial || overRegion || overNewSession
-               || overRoost || overRecent || overCompact || overScroll || overUsageToggle || overLogin || overGitHub || overTodos || overFeeds || overSprig || overRemembar)
+               || overRoost || overRecent || overCompact || overScroll || overUsageToggle || overLogin || overGitHub || overTempChip || overTodos || overFeeds || overSprig || overRemembar)
             ? HandCursor : Cursor.Default;
 
         UpdateDwell(p);
@@ -4466,6 +4472,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
             OverRecentButton(p)                       ? (TipKind.Recent, -1) :
             OverCompactToggle(p)                      ? (TipKind.Compact, -1) :
             HitTestGitHub(p)                          ? (TipKind.GitHub, -1) :
+            HitTestTempChip(p)                        ? (TipKind.Temperature, -1) :
             HitTestRemembar(p) is var rb && rb != RemembarPart.None ? (TipKind.Remembar, (int)rb) :
             HitTestTodos(p)                           ? (TipKind.Todos, -1) :
             HitTestFeedHead(p) is var fh && fh >= 0   ? (TipKind.FeedHead, fh) :
@@ -4523,6 +4530,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
             case TipKind.Recent:  ShowRecentTooltip();         break;
             case TipKind.Compact: ShowCompactToggleTooltip();  break;
             case TipKind.GitHub:  ShowGitHubTooltip();         break;
+            case TipKind.Temperature: ShowTemperatureTooltip(); break;
             case TipKind.Remembar: ShowRemembarTooltip();      break;
             case TipKind.Todos:   ShowTodosTooltip();          break;
             case TipKind.FeedHead: ShowFeedHeadTooltip(_tipRow); break;
@@ -4590,6 +4598,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         _hoveredMediaButton = -1;
         _hoveredMicLabel = false;
         _hoveredGitHub = false;
+        _hoveredTempChip = false;
         if (_hoveredRemembar != RemembarPart.None) { _hoveredRemembar = RemembarPart.None; changed = true; }
         if (_hoveredDockTile != -1) { _hoveredDockTile = -1; changed = true; }
         if (_hoverResizeEdge != ResizeEdge.None) { _hoverResizeEdge = ResizeEdge.None; changed = true; }
@@ -5056,6 +5065,9 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         // The GitHub alerts strip: anywhere on the line opens the alerts window.
         if (HitTestGitHub(p)) { GitHubAlertsRequested?.Invoke(); return; }
 
+        // The temperature chip: opens the Resource monitor.
+        if (HitTestTempChip(p)) { ResourceAnalysisRequested?.Invoke(); return; }
+
         // The Remembar strip: the note, the plus, or the counters (which open Remembar's Tasks).
         if (RouteRemembarClick(p)) return;
 
@@ -5313,6 +5325,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         if (overSystemStrip)
         {
             items.Add(MenuItem("Analyse resource usage…", () => ResourceAnalysisRequested?.Invoke()));
+            AddTemperatureMenuItems(items);
             items.Add(MenuItem("Hide system metrics", () => SystemMetricsToggleRequested?.Invoke(false)));
         }
         if (InUsageStrip(p))

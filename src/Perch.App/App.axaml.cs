@@ -60,6 +60,7 @@ public partial class App : Application
     private AchievementsWindow? _achievementsWindow;
     private FlightPathWindow? _flightWindow;
     private ResourceMonitorWindow? _resourceWindow;
+    private SensorMonitorHost? _sensorHost;
     // Perch-controlled sessions over stream-json (docs/session-ui-plan.md). The app owns every live
     // PerchSession; a SessionWindow is just a view onto one — closing it leaves the session running, and the
     // session's overlay row reopens a window onto it. Several sessions/windows may exist at once.
@@ -206,6 +207,7 @@ public partial class App : Application
                 _signInHost?.Dispose();
                 _credentialWatch?.Dispose();
                 _metricsHost?.Dispose();
+                _sensorHost?.Dispose();
                 _statusHost?.Dispose();
                 _mediaHost?.Dispose();
                 _micHost?.Dispose();
@@ -320,6 +322,9 @@ public partial class App : Application
             _usageHost.Updated += _ => SyncCredentialWatch();
             _metricsHost = new MetricsMonitorHost(PlatformServices.SystemMetrics,
                 _overlay.Canvas.UpdateSystemMetrics, _overlay.Canvas.UpdateSessionMetrics);
+            // Temperatures → the strip's chip. Samples only while a consumer wants it (SyncSensorDemand).
+            _sensorHost = new SensorMonitorHost(PlatformServices.SensorReader);
+            _sensorHost.Updated += _overlay.Canvas.UpdateSensors;
             // Public Claude service status → the overlay's outage footer (only shown when there's an issue).
             _statusHost = new StatusMonitorHost(_overlay.Canvas.UpdateStatus, settings.ServiceStatusIntervalMinutes, _lockWatch);
             // System media session → the overlay's now-playing strip (opt-in; started below when enabled).
@@ -488,6 +493,8 @@ public partial class App : Application
             _overlay.Canvas.QuietModeRequested += OnQuietModeRequested;
             _overlay.Canvas.SystemMetricsToggleRequested += SetSystemMetricsEnabled;
             _overlay.Canvas.ResourceAnalysisRequested += OpenResourceMonitor;
+            _overlay.Canvas.TemperatureChipSensorChosen += OnTemperatureChipSensorChosen;
+            _overlay.Canvas.SensorHiddenChanged += OnSensorHiddenChanged;
             _overlay.Canvas.UsageToggleRequested += SetUsageEnabled;
             // Per-account usage collapse: clicking an account collapses its bars to a chip (or expands a chip).
             // Seeded from the persisted overrides; each toggle is written back (not a Settings-window control).
@@ -1181,6 +1188,7 @@ public partial class App : Application
         // Push every display gate onto the live canvas. The same helper drives the Settings live-preview
         // pane against a detached canvas + a cloned AppSettings, so preview and overlay can't diverge.
         OverlaySettingsGates.Apply(_overlay.Canvas, s);
+        SyncSensorDemand(s);
 
         // Poll the feed only while Social is enabled and signed in (turning Social off stops the poll).
         _feedHost?.SetActive(s.SocialEnabled && (_social?.Current.SignedIn ?? false));
@@ -1786,7 +1794,31 @@ public partial class App : Application
         _appSettings.Save();
         _overlay.Canvas.SetShowSystemMetrics(enabled);
         _metricsHost?.Configure(_appSettings.ShowSystemMetrics, _appSettings.ShowSessionMetrics, _appSettings.IncludeSubprocessMetrics);
+        SyncSensorDemand(_appSettings);
         _settings?.SyncDisplayToggles();
+    }
+
+    // The overlay's temperature chip wants sensor readings only while the strip and the chip are both on.
+    private void SyncSensorDemand(AppSettings s) =>
+        _sensorHost?.SetDemand(SensorMonitorHost.ChipDemand, s.ShowSystemMetrics && s.ShowTemperature);
+
+    // The chip's right-click menu: which sensor the chip shows (null = hottest), and hiding a sensor.
+    private void OnTemperatureChipSensorChosen(string? id)
+    {
+        if (_appSettings is not { } s || _overlay is null) return;
+        s.TemperatureChipSensor = id;
+        s.Save();
+        OverlaySettingsGates.Apply(_overlay.Canvas, s);
+    }
+
+    private void OnSensorHiddenChanged(string id, bool hidden)
+    {
+        if (_appSettings is not { } s || _overlay is null) return;
+        s.HiddenSensors.Remove(id);
+        if (hidden) s.HiddenSensors.Add(id);
+        if (hidden && s.TemperatureChipSensor == id) s.TemperatureChipSensor = null;
+        s.Save();
+        OverlaySettingsGates.Apply(_overlay.Canvas, s);
     }
 
     // Toggle the account-usage strip from the right-click menu — the counterpart of the Settings "Usage

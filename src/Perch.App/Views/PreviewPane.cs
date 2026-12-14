@@ -34,6 +34,7 @@ internal sealed class PreviewPane : Border
         _canvas.Update(SampleData.Sessions());
         _canvas.UpdateUsage(SampleData.OrgUsages());
         _canvas.UpdateSystemMetrics(SampleData.SystemMetrics());
+        _canvas.UpdateSensors(SampleData.Sensors());
         _canvas.UpdateSessionMetrics(SampleData.SessionMetrics());
         _canvas.SetDaemonWorkers(SampleData.DaemonWorkers());
         _canvas.SetHypertree(SampleData.Hypertree());

@@ -419,6 +419,17 @@ internal sealed class AppSettings
     public bool ShowSessionMetrics       { get; set; }
     public bool IncludeSubprocessMetrics { get; set; }
 
+    // Temperature chip on the system metrics strip (docs/system-monitor-plan.md SM1). Only shows while
+    // ShowSystemMetrics is on and at least one sensor reads; on by default so turning the strip on brings it.
+    //  • SensorLabels          — the user's own name for a sensor, keyed by TemperatureReading.Id.
+    //  • HiddenSensors         — sensor ids left out of the chip, its tooltip and the hottest-sensor pick.
+    //  • TemperatureChipSensor — the sensor the chip shows; null = the hottest visible one.
+    // The three are edited from the chip's right-click menu, not the Settings window.
+    public bool ShowTemperature { get; set; } = true;
+    public Dictionary<string, string> SensorLabels { get; set; } = new();
+    public List<string> HiddenSensors { get; set; } = new();
+    public string? TemperatureChipSensor { get; set; }
+
     // Experimental. When on, idle (waiting-for-the-lead) teammates are dropped from the overlay roster
     // instead of lingering as greyed rows — only teammates actively working are shown. Purely a display
     // filter: the teammates are still tracked, and a hidden one reappears the moment it starts working

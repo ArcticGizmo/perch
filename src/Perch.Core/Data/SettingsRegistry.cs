@@ -210,6 +210,12 @@ internal static class SettingsRegistry
             PreviewTarget.SystemMetrics, nameof(AppSettings.ShowSystemMetrics),
             s => s.ShowSystemMetrics, (s, v) => s.ShowSystemMetrics = v),
 
+        Toggle("temperature-chip", "Temperature",
+            "A temperature chip beside the system metrics bars: the hottest sensor (or the one you pick from its right-click menu), coloured by how hot it is. Hover for every sensor. Needs System metrics.",
+            SettingSurface.SystemMetrics, ["temperature", "temp", "thermal", "heat", "hot", "sensor", "gpu", "disk", "throttle", "throttling", "celsius"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.ShowTemperature),
+            s => s.ShowTemperature, (s, v) => s.ShowTemperature = v),
+
         Toggle("session-metrics", "Per-session metrics",
             "A CPU/RAM mini-bar on each session row.",
             SettingSurface.SystemMetrics, ["cpu", "ram", "memory", "session", "per-session", "mini", "bar"],

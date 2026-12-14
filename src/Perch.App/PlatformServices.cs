@@ -40,6 +40,8 @@ internal static class PlatformServices
     public static ISystemMetrics SystemMetrics { get; } = new Impl.WindowsSystemMetrics();
     // Whole-machine process sampling for the resource monitor (docs/resource-diagnostics-plan.md).
     public static IProcessTable ProcessTable { get; } = new Impl.WindowsProcessTable();
+    // Temperatures (thermal zones, NVIDIA GPUs, disks) for the overlay chip and the monitor (docs/system-monitor-plan.md).
+    public static ISensorReader SensorReader { get; } = new Impl.WindowsSensorReader();
     // Windows/Linux store the OAuth blob in ~/.claude/.credentials.json — the portable file reader.
     public static IClaudeCredentials ClaudeCredentials { get; } = new FileClaudeCredentials();
     // The Social feature's OAuth refresh token, protected at rest by DPAPI (current user).
@@ -51,6 +53,8 @@ internal static class PlatformServices
     public static ISystemMetrics SystemMetrics { get; } = new Impl.SystemMetrics();
     // The portable fallback until the mac head has a libproc table (resource-diagnostics-plan R5).
     public static IProcessTable ProcessTable { get; } = new ManagedProcessTable(SystemMetrics);
+    // No sensors on this head yet (system-monitor-plan: macOS is a later phase).
+    public static ISensorReader SensorReader { get; } = new NullSensorReader();
     // macOS keeps the OAuth blob in the login Keychain (with a file fallback for a Linux head).
     public static IClaudeCredentials ClaudeCredentials { get; } = new Impl.KeychainClaudeCredentials();
     // The Social feature's OAuth refresh token, kept in the login Keychain.
