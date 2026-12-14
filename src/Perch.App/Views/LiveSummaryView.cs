@@ -425,9 +425,152 @@ internal sealed class LiveSummaryView : Control
                         Pad + 34, y + procH / 2);
                 y += procH;
             }
+            if (g.Vm is { } vm)
+                y = DrawVm(ctx, vm, y, width, cpuX, memX, procH,
+                    _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent);
             y += 4;
         }
         return y;
+    }
+
+    // ── Inside the WSL VM (SM6) ─────────────────────────────────────────────────
+
+    private const int MaxContainers = 10;
+
+    private static Color BandColor(VmBandKind kind, Color group) => kind switch
+    {
+        VmBandKind.Containers or VmBandKind.Processes => group,
+        VmBandKind.FileCache => Palette.Idle,
+        VmBandKind.Kernel => Palette.Muted,
+        _ => Palette.Muted,
+    };
+
+    private static double BandOpacity(VmBandKind kind) => kind switch
+    {
+        VmBandKind.Processes => 0.5,
+        VmBandKind.Kernel => 0.6,
+        VmBandKind.Freed => 0.18,
+        _ => 0.9,
+    };
+
+    private static void FillBand(DrawingContext ctx, Rect r, VmBandKind kind, Color group)
+    {
+        ctx.FillRectangle(OverlayDraw.Brush(BandColor(kind, group), BandOpacity(kind)), r);
+        // Freed memory is hatched: it's held by the VM but used by nothing.
+        if (kind == VmBandKind.Freed) Hatch(ctx, r, OverlayDraw.Pen(OverlayDraw.Brush(Palette.Muted, 0.8), 1));
+    }
+
+    // Under the open Docker / WSL row: the VM's memory as a bar (containers, other Linux processes, file cache, kernel,
+    // freed but not returned), the containers with their CPU and memory, and the autoMemoryReclaim advice.
+    private static double DrawVm(DrawingContext? ctx, VmBreakdown vm, double y, double width, double cpuX, double memX,
+        double rowH, Color color)
+    {
+        double x0 = Pad + 34, inner = width - Pad - x0;
+        var snap = vm.Snapshot;
+        y += 8;
+
+        // Heading: what was read, and through which distro.
+        string where = snap.Mem is { } m
+            ? $"Linux uses {ResourceFormat.Bytes(m.Used)} of the VM's {ResourceFormat.Bytes(m.Total)}" + (snap.Distro is { } d ? $"  ·  read via {d}" : "")
+            : "Perch couldn't read inside it: no running WSL distro answered";
+        var title = OverlayDraw.Text($"INSIDE THE WSL VM ({vm.VmProcess})", SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
+        var sub = OverlayDraw.Text(OverlayDraw.Truncate(where, SmallSize, Math.Max(40, inner - title.Width - 12)), SmallSize, Palette.MutedBrush);
+        if (ctx is not null)
+        {
+            ctx.DrawText(title, new Point(x0, y));
+            ctx.DrawText(sub, new Point(x0 + title.Width + 12, y));
+        }
+        y += title.Height + 6;
+
+        if (vm.Bands.Count > 0)
+        {
+            const double barH = 12;
+            if (ctx is not null)
+            {
+                var bar = new Rect(x0, y, inner, barH);
+                OverlayDraw.Panel(ctx, bar, Palette.TrackBrush, null, 3);
+                double total = Math.Max(1, vm.Total), x = x0;
+                foreach (var b in vm.Bands)
+                {
+                    double w = inner * b.Bytes / total;
+                    if (w <= 0) continue;
+                    FillBand(ctx, new Rect(x, y, w, barH), b.Kind, color);
+                    if (w > 2) ctx.FillRectangle(Palette.FormBgBrush, new Rect(x + w - 1, y, 1, barH));
+                    x += w;
+                }
+            }
+            y += barH + 6;
+
+            var probe = OverlayDraw.Text("Ag", SmallSize, Palette.FgBrush);
+            double lineH = probe.Height + 4, lx = x0;
+            foreach (var b in vm.Bands)
+            {
+                var ft = OverlayDraw.Text($"{b.Label}  {ResourceFormat.Bytes(b.Bytes)}", SmallSize, Palette.FgBrush);
+                double w = 14 + ft.Width + 18;
+                if (lx > x0 && lx + w > x0 + inner) { lx = x0; y += lineH; }
+                if (ctx is not null)
+                {
+                    double mid = y + lineH / 2;
+                    FillBand(ctx, new Rect(lx, mid - 5, 10, 10), b.Kind, color);
+                    OverlayDraw.TextLeftMid(ctx, ft, lx + 14, mid);
+                }
+                lx += w;
+            }
+            y += lineH + 4;
+        }
+
+        if (snap.Containers.Count > 0)
+        {
+            long sum = snap.Containers.Sum(c => c.Memory);
+            var head = OverlayDraw.Text($"DOCKER CONTAINERS  ·  {snap.Containers.Count} running, {ResourceFormat.Bytes(sum)}",
+                SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
+            ctx?.DrawText(head, new Point(x0, y + 2));
+            y += head.Height + 6;
+            foreach (var c in snap.Containers.Take(MaxContainers))
+            {
+                if (ctx is not null)
+                {
+                    double mid = y + rowH / 2;
+                    // Compose names are project-service-n: cut the middle so both the project and the service show.
+                    var name = OverlayDraw.Text(OverlayDraw.ElideMiddle(c.Name, SmallSize, Math.Max(40, (cpuX - 16 - x0) * 0.6)), SmallSize, Palette.FgBrush);
+                    OverlayDraw.TextLeftMid(ctx, name, x0 + 14, mid);
+                    double imageX = x0 + 14 + name.Width + 10;
+                    if (c.Image.Length > 0 && cpuX - 16 - imageX > 40)
+                        OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(OverlayDraw.Truncate(c.Image, SmallSize, cpuX - 16 - imageX), SmallSize,
+                            Palette.MutedBrush), imageX, mid);
+                    var cpu = OverlayDraw.Text(c.Cpu is { } pct ? ResourceFormat.Percent(pct) : "—", SmallSize, Palette.MutedBrush);
+                    OverlayDraw.TextLeftMid(ctx, cpu, cpuX + SparkW + 8 + CpuValueW - cpu.Width, mid);
+                    // Its share of the whole VM, in the column's graph slot like a process's share of its group.
+                    ShareBar(ctx, new Rect(memX, mid - 3, SparkW, 6), vm.Total > 0 ? (double)c.Memory / vm.Total : null, color);
+                    var mem = OverlayDraw.Text(ResourceFormat.Bytes(c.Memory), SmallSize, Palette.MutedBrush);
+                    OverlayDraw.TextLeftMid(ctx, mem, memX + SparkW + 8 + MemValueW - mem.Width, mid);
+                }
+                y += rowH;
+            }
+            if (snap.Containers.Count > MaxContainers)
+            {
+                var rest = snap.Containers.Skip(MaxContainers).ToList();
+                if (ctx is not null)
+                    OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text($"+{rest.Count} more, {ResourceFormat.Bytes(rest.Sum(c => c.Memory))}",
+                        SmallSize, Palette.MutedBrush), x0 + 14, y + rowH / 2);
+                y += rowH;
+            }
+        }
+
+        if (vm.Advice is { } advice)
+        {
+            var text = Wrapped(advice, SmallSize, Palette.FgBrush, inner - 20);
+            double h = text.Height + 12;
+            y += 6;
+            if (ctx is not null)
+            {
+                OverlayDraw.Panel(ctx, new Rect(x0, y, inner, h), OverlayDraw.Brush(Palette.Accent, 0.08),
+                    OverlayDraw.Pen(OverlayDraw.Brush(Palette.Accent, 0.35), 1), 6);
+                ctx.DrawText(text, new Point(x0 + 10, y + 6));
+            }
+            y += h;
+        }
+        return y + 6;
     }
 
     private static void PaintProc(DrawingContext ctx, BreakdownProc p, double y, double h, double cpuX, double memX,

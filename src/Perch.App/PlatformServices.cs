@@ -44,6 +44,8 @@ internal static class PlatformServices
     public static ISensorReader SensorReader { get; } = new Impl.WindowsSensorReader();
     // One picked process's threads, memory map and modules (system-monitor-plan SM5).
     public static IProcessInspector ProcessInspector { get; } = new Impl.WindowsProcessInspector();
+    // The WSL VM and Docker's containers behind vmmemWSL, never starting either (system-monitor-plan SM6).
+    public static ILinuxVmReader LinuxVmReader { get; } = new Impl.WindowsLinuxVmReader();
     // Windows/Linux store the OAuth blob in ~/.claude/.credentials.json — the portable file reader.
     public static IClaudeCredentials ClaudeCredentials { get; } = new FileClaudeCredentials();
     // The Social feature's OAuth refresh token, protected at rest by DPAPI (current user).
@@ -58,6 +60,7 @@ internal static class PlatformServices
     // No sensors on this head yet (system-monitor-plan: macOS is a later phase).
     public static ISensorReader SensorReader { get; } = new NullSensorReader();
     public static IProcessInspector ProcessInspector { get; } = new NullProcessInspector();
+    public static ILinuxVmReader LinuxVmReader { get; } = new NullLinuxVmReader();
     // macOS keeps the OAuth blob in the login Keychain (with a file fallback for a Linux head).
     public static IClaudeCredentials ClaudeCredentials { get; } = new Impl.KeychainClaudeCredentials();
     // The Social feature's OAuth refresh token, kept in the login Keychain.

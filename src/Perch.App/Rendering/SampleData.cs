@@ -250,6 +250,25 @@ internal static class SampleData
         [new("gpu:nvml:0", "NVIDIA RTX Spark N1X", 57, 2.03, 4)],
         128L * 1024 * 1024 * 1024);
 
+    /// <summary>Inside the sample's 7 GB <c>vmmem</c> (system-monitor-plan SM6): Linux using 4.5 GB of a 16 GB VM, a
+    /// compose project's containers holding 1.2 GB of it, 2.1 GB of file cache, and the rest freed but not returned.</summary>
+    public static Perch.Data.Resources.LinuxVmSnapshot LinuxVm()
+    {
+        const long MB = 1L << 20, GB = 1L << 30;
+        var containers = new (string name, string image, long mem, double cpu)[]
+        {
+            ("billing-db-1", "postgres:18", 420 * MB, 1.8), ("billing-search-1", "getmeili/meilisearch:v1.46", 310 * MB, 0.4),
+            ("billing-queue-1", "rabbitmq:4-management", 190 * MB, 0.6), ("billing-api-1", "billing-api:dev", 150 * MB, 3.2),
+            ("billing-redis-1", "valkey/valkey:latest", 80 * MB, 0.1), ("billing-files-1", "nginx:1.27.3-alpine", 50 * MB, 0),
+        };
+        return new(DateTime.UtcNow, ["docker-desktop"], "docker-desktop",
+            new Perch.Data.Resources.LinuxMemInfo(16 * GB, 16 * GB - 4608 * MB, 200 * MB, 1950 * MB, 1800 * MB, 300 * MB, 20 * MB, 40 * MB),
+            DockerRunning: true, DockerInWsl: true,
+            containers.Select((c, i) => new Perch.Data.Resources.DockerContainer($"c{i}", c.name, c.image, "billing", c.mem, 64 * MB, 1)
+                { Cpu = c.cpu }).ToList(),
+            AutoMemoryReclaim: null);
+    }
+
     /// <summary>Whole-machine CPU + RAM strip reading for the metrics header.</summary>
     public static SystemMetrics SystemMetrics() =>
         new(CpuPercent: 37.5, UsedRamBytes: 12_000_000_000, TotalRamBytes: 32_000_000_000);

@@ -853,11 +853,14 @@ internal static class HeadlessRenderer
                 Adapters = [new GpuMemoryAdapter("luid_0x00000000_0x00023d20", "NVIDIA RTX Spark N1X", 15L << 30, 4L << 30, 16L << 30, 1_288_490_188, 7)],
                 GpuProcesses = sampleGpu,
             };
-            var sampleSummary = LiveSummary.Build(sampleAnalysis, sampleSensors);
+            var sampleSummary = LiveSummary.Build(sampleAnalysis, sampleSensors, SampleData.LinuxVm());
             var summaryView = new LiveSummaryView { Width = 820 };
             summaryView.SetSummary(sampleSummary);
             // Open the sessions too: their processes are a tree (claude → node → …), each with its share of the whole group.
             foreach (var g in sampleSummary?.Groups.Where(g => g.Group.Kind == ResourceGroupKind.Session) ?? [])
+                summaryView.Expand(g.Group.Key);
+            // And Docker / WSL, for what's inside its VM (SM6).
+            foreach (var g in sampleSummary?.Groups.Where(g => g.Vm is not null) ?? [])
                 summaryView.Expand(g.Group.Key);
             RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1x.png"), 96);
             RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1.5x.png"), 144);
@@ -879,9 +882,40 @@ internal static class HeadlessRenderer
                 live.SampleOnce();
             }
             var liveSensors = PlatformServices.SensorReader.Read(includeDisks: false, includeGpuDetail: true);
-            var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording), liveSensors);
+            // Inside this machine's WSL VM and Docker, read twice a couple of seconds apart for the containers' CPU.
+            var vmWatch = System.Diagnostics.Stopwatch.StartNew();
+            var vmFirst = LinuxVmSnapshot.Parse(PlatformServices.LinuxVmReader.Read(wslVm: true));
+            long vmFirstMs = vmWatch.ElapsedMilliseconds;
+            Thread.Sleep(2000);
+            vmWatch.Restart();
+            var vmRaw = PlatformServices.LinuxVmReader.Read(wslVm: true);
+            long vmSecondMs = vmWatch.ElapsedMilliseconds;
+            var liveVm = LinuxVmSnapshot.Parse(vmRaw).WithCpuFrom(vmFirst, Environment.ProcessorCount);
+            var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording), liveSensors, liveVm);
             var liveView = new LiveSummaryView { Width = 820 };
             liveView.SetSummary(liveSummary);
+            if (liveSummary?.Groups.FirstOrDefault(g => g.Vm is not null) is { } vmGroup)
+            {
+                var vmView = new LiveSummaryView { Width = 820 };
+                vmView.SetSummary(liveSummary);
+                vmView.Expand(vmGroup.Group.Key);
+                RenderControl(vmView, Path.Combine(outDir, "resource_summary_live_vm_1x.png"), 96);
+            }
+            File.WriteAllLines(Path.Combine(outDir, "resource_summary_live_vm.txt"),
+            [
+                $"read ms: first {vmFirstMs}, second {vmSecondMs}",
+                $"distros running: {string.Join(", ", vmRaw.RunningDistros)}; meminfo via {vmRaw.Distro ?? "-"}; docker info {(vmRaw.DockerInfo is null ? "no" : "yes")}; stats {vmRaw.DockerStats.Count}; wslconfig {(vmRaw.WslConfig is null ? "none" : "present")}",
+                $"mem: {liveVm.Mem}",
+                $"docker running {liveVm.DockerRunning}, in WSL {liveVm.DockerInWsl}, autoMemoryReclaim {liveVm.AutoMemoryReclaim ?? "(unset)"}",
+                .. liveVm.Containers.Select(c => $"  {c.Name,-50} {c.Image,-32} mem {ResourceFormat.Bytes(c.Memory),8} cache {ResourceFormat.Bytes(c.Cache),8} cpu {(c.Cpu is { } p ? p.ToString("0.00") + "%" : "-")}"),
+                .. (liveSummary?.Groups.Where(g => g.Vm is not null) ?? []).SelectMany(g => new[]
+                {
+                    $"group {g.Group.Label}: {g.Vm!.VmProcess} {ResourceFormat.Bytes(g.Vm.VmBytes)}",
+                    "bands: " + string.Join(" | ", g.Vm.Bands.Select(b => $"{b.Label} {ResourceFormat.Bytes(b.Bytes)}")),
+                    $"advice: {g.Vm.Advice ?? "-"}",
+                }),
+                $"verdict: {liveSummary?.Verdict.Headline} | {liveSummary?.Verdict.Detail}",
+            ]);
             // The biggest group (flat, heaviest first) and the first small one with a tree, if any.
             if (liveSummary?.Groups.FirstOrDefault() is { } firstGroup) liveView.Expand(firstGroup.Group.Key);
             if (liveSummary?.Groups.FirstOrDefault(g => g.Procs.Count is > 1 and <= 12 && g.Procs.Any(p => p.Depth > 0)) is { } treeGroup)

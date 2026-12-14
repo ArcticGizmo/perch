@@ -114,3 +114,24 @@ and inspecting another app's process.
 | 7 | Inspect a SYSTEM service host (`svchost`) | n/a | Threads show (CPU, state; start module "—"); a notice says the rest needs admin |
 | 8 | Recording page → breakdown → right-click a process from an old recording | Copy items only | **Inspect process (if still running)…**; for one that has exited, the status line says so and nothing opens |
 | 9 | Close the Resource monitor with the inspector open | n/a | The inspector closes too |
+
+## SM6: inside the WSL VM and Docker
+
+Verified so far: unit tests (`LinuxVmTests`: meminfo, container list + stats join for cgroup v1 and v2, the engine's
+plain and chunked HTTP replies, `.wslconfig` parsing, distro-name guard, the band arithmetic, advice thresholds and
+wording, container CPU deltas, the verdict sentence) and the render harness against this machine's real VM
+(`resource_summary_live_vm.txt` + `resource_summary_live_vm_1x.png`): docker-desktop running, 14 containers, one read
+in ~225 ms; `vmmemWSL` 3.9 GB = containers 274 MB, other Linux processes 256 MB, file cache 1.6 GB, kernel 684 MB,
+freed but not returned 1.1 GB. **Not yet run live:** the 30 s refresh inside the window, a second distro (Ubuntu)
+running alongside Docker, Docker stopped while WSL runs, and Docker Desktop on its Hyper-V backend.
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | With Docker Desktop running, open the Resource monitor (Summary) | Docker / WSL row: Windows processes only | Within a couple of seconds the verdict ends "Inside it: containers …, file cache …, freed but not yet returned …" when Docker / WSL is the culprit or the largest |
+| 2 | Click the **Docker / WSL** row | Its processes | Its processes, then **INSIDE THE WSL VM (vmmemWSL)**: "Linux uses X of the VM's Y · read via docker-desktop", a bar (containers, other Linux processes, file cache, kernel, hatched freed), the legend, **DOCKER CONTAINERS · N running** with CPU, share of the VM and memory, and (when cache + freed ≥ 1 GB and 30% of the VM) the autoMemoryReclaim advice |
+| 3 | `docker run --rm -d --name perch-hog alpine sh -c "while :; do :; done"`, wait 30–60 s | n/a | `perch-hog` near the top of the containers with a few % CPU (a share of the whole machine); if CPU is busy enough for a verdict about Docker / WSL, it ends "Busiest container: perch-hog at …". `docker rm -f perch-hog` afterwards |
+| 4 | Compare a container's memory with `docker stats --no-stream` | n/a | Perch's figure is its processes' memory, smaller than docker stats' (which adds its share of the file cache) |
+| 5 | Add `[experimental]` / `autoMemoryReclaim=disabled` to `%USERPROFILE%\.wslconfig` (no restart needed for Perch to read it), wait 30 s | Advice says "dropCache, the default" | Advice says it's disabled in your .wslconfig and suggests `gradual`. Remove the lines afterwards |
+| 6 | Quit Docker Desktop, `wsl --shutdown`, keep the monitor open | n/a | The Docker / WSL row loses the VM panel (no `vmmemWSL`); **no distro starts** (`wsl -l -v` still shows Stopped) |
+| 7 | Start only an Ubuntu distro (`wsl -d Ubuntu`), leave Docker stopped | n/a | The panel reads "read via Ubuntu", no containers section; nothing about Docker |
+| 8 | Close the monitor | n/a | No more `wsl.exe` spawns (Process Explorer / Task Manager: none every 30 s) |

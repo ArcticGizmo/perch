@@ -39,6 +39,9 @@ public sealed record LiveGroupRow(
     /// <summary>GPU memory its processes allocated, and its busiest process's GPU use (0 without GPU detail).</summary>
     public long GpuMemory { get; init; }
     public double GpuPercent { get; init; }
+
+    /// <summary>What the WSL VM in this group is made of (SM6), when the group holds it and the VM could be read.</summary>
+    public VmBreakdown? Vm { get; init; }
 }
 
 /// <summary>
@@ -76,7 +79,8 @@ public sealed record LiveSummary(
 
     /// <param name="sensors">The newest sensor read, for installed RAM, the GPU's memory and GPU use per process;
     /// null leaves the bar at the RAM Windows sees and the rows without GPU figures.</param>
-    public static LiveSummary? Build(ResourceAnalysis analysis, SensorSnapshot? sensors = null)
+    /// <param name="vm">The newest look inside the WSL VM and Docker; null leaves the VM process unexplained.</param>
+    public static LiveSummary? Build(ResourceAnalysis analysis, SensorSnapshot? sensors = null, LinuxVmSnapshot? vm = null)
     {
         var recording = analysis.Recording;
         var ticks = recording.Ticks;
@@ -122,12 +126,24 @@ public sealed record LiveSummary(
                             gpuMem += gpu.CommittedBytes;
                             gpuPct = Math.Min(100, gpuPct + gpu.UtilizationPercent);
                         }
-                return new LiveGroupRow(x.b.Group, x.b.Cpu, x.b.Memory, e.cpu, e.mem, x.b.Procs) { GpuMemory = gpuMem, GpuPercent = gpuPct };
+                return new LiveGroupRow(x.b.Group, x.b.Cpu, x.b.Memory, e.cpu, e.mem, x.b.Procs)
+                {
+                    GpuMemory = gpuMem, GpuPercent = gpuPct, Vm = VmOf(x.b, vm),
+                };
             })
             .ToList();
 
         double cpuNow = ticks.TakeLast(k).Average(t => t.Cpu);
         var verdict = BuildVerdict(breakdown, AvgCpu, cpuNow, last.RamUsed, total);
+        // "Docker / WSL is using the most memory" (or is the largest on a quiet machine): say what's inside the VM,
+        // since containers are rarely most of it. Busy CPU names the busiest container instead.
+        string? subject = verdict.GroupKey
+                          ?? (verdict.Resource == VerdictResource.None ? breakdown.MaxBy(b => b.Memory)?.Group.Key : null);
+        if (subject is not null && rows.FirstOrDefault(r => r.Group.Key == subject)?.Vm is { } inside)
+        {
+            string more = verdict.Resource == VerdictResource.Cpu ? inside.BusiestContainer() : inside.Sentence();
+            if (more.Length > 0) verdict = verdict with { Detail = verdict.Detail + more };
+        }
         int processes = last.Procs.Count + last.Rest.Count;
 
         var layout = sensors is { InstalledRamBytes: > 0 } || sensors?.Adapters.Count > 0
@@ -140,6 +156,16 @@ public sealed record LiveSummary(
             Layout = layout,
             GpuByPid = sensors?.GpuProcesses ?? new Dictionary<int, GpuProcessUsage>(),
         };
+    }
+
+    // The breakdown of the group's WSL VM process, sized by the VM's private working set (what its row counts).
+    private static VmBreakdown? VmOf(BreakdownGroup group, LinuxVmSnapshot? vm)
+    {
+        if (vm is null || vm.IsEmpty) return null;
+        var proc = LinuxVm.FindWslVm(group.Procs.Select(p => p.Proc), vm);
+        if (proc is null) return null;
+        var sample = group.Procs.First(p => ReferenceEquals(p.Proc, proc)).Sample;
+        return VmBreakdown.Build(vm, proc.Name, sample.Memory);
     }
 
     // ── Verdict ─────────────────────────────────────────────────────────────────

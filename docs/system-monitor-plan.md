@@ -1,6 +1,6 @@
 # System monitor: implementation plan
 
-Status: **in progress on branch `system-monitor`. SM1–SM5 built (checkpoints 1–5).** Turns `docs/system-monitor-scope.md` into build steps. The
+Status: **in progress on branch `system-monitor`. SM1–SM6 built (checkpoints 1–6).** Turns `docs/system-monitor-scope.md` into build steps. The
 scope doc keeps the research (capability matrix, unattributed memory, WSL findings); this doc is the build order,
 the design and the checkpoints.
 
@@ -304,9 +304,44 @@ Built (checkpoint 5). Right-click a process row → **Inspect process…** (the 
 
 ### SM6 WSL and Docker (scope R10)
 
-As scoped: split `vmmem`/`vmmemWSL` into containers (Docker Engine API over `\\.\pipe\docker_engine`), Linux
-processes, file cache, kernel and "freed but not returned", at 30 s or on demand, never starting a stopped VM.
-Advice: `autoMemoryReclaim`.
+Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what its VM process is made of.
+
+- **Seam** `ILinuxVmReader` (Core) returns raw text (`LinuxVmRaw`); `WindowsLinuxVmReader` fills it, `NullLinuxVmReader`
+  for the mac head. It starts nothing:
+  - running distros from `wsl.exe --list --running --quiet` (`WSL_UTF8=1`, System32's `wsl.exe`), asked only while a VM
+    process is up; a list never starts the VM;
+  - the VM's `/proc/meminfo` through `\\wsl.localhost\<distro>\proc\meminfo` (30 ms), only for a distro that list
+    just named (opening a stopped distro's share would start it), docker-desktop first. Every distro shares one
+    kernel, so any of them gives the VM-wide figures. Distro names are checked before they reach a path;
+  - Docker Engine `GET /info`, `/containers/json` and one-shot `/containers/{id}/stats` (8 ms each, up to 60) over
+    `\\.\pipe\docker_engine` with HTTP/1.0, only when the pipe already exists (connecting doesn't start Docker
+    Desktop); 3 s and 4 MB bounds per reply. Read-only GETs; container ids are checked as hex before they reach a URL.
+    Scope open question 4: the pipe needed nothing beyond what the CLI already has;
+  - `%USERPROFILE%\.wslconfig` for `[experimental] autoMemoryReclaim`.
+  One read is ~225 ms on the dev machine (14 containers), on a worker.
+- **Cadence:** the window reads at most every 30 s, and only while the live Summary shows a `vmmem`/`vmmemWSL`
+  process; the first read is at once. A reading older than 2 minutes is dropped. Not in recordings (like GPU detail).
+- **`LinuxVm` / `VmBreakdown`** (Core, pure, tested). Bands sum to the VM process's private working set (what its row
+  counts): **Docker containers** (their processes' anonymous memory, cgroup v2 `anon` or v1 `rss`, only when Docker's
+  kernel is WSL's), **other Linux processes** (`AnonPages` less the containers), **Linux file cache** (`Buffers` +
+  `Cached`), **Linux kernel & drivers** (the rest of Linux's used memory), **freed by Linux, not yet returned**
+  (VM process less Linux's used, hatched). Container CPU is the delta of its CPU time between reads, as a share of the
+  whole machine.
+- **Which process:** `vmmemWSL`; a plain `vmmem` only when WSL lists a running distro and it's the only VM process
+  (older Windows names WSL's VM that). Docker Desktop on its Hyper-V backend gets no panel (not testable here).
+- **Summary:** under the open Docker / WSL row, "INSIDE THE WSL VM (vmmemWSL) · Linux uses 2.8 GB of the VM's 46 GB ·
+  read via docker-desktop", the bar and legend, **Docker containers** (top 10 by memory, name elided in the middle,
+  image, CPU, share of the VM, memory; "+N more"), then the advice. The **verdict** adds "Inside it: containers 274 MB,
+  other Linux processes 256 MB, file cache 1.6 GB, kernel 684 MB, freed but not yet returned 1.1 GB." when Docker / WSL
+  is the memory culprit or a quiet machine's largest, and "Busiest container: X at N%." when it's the CPU culprit.
+- **Advice** when file cache + freed is at least 1 GB and 30% of the VM: WSL hands it back once the VM's CPU goes idle
+  (`autoMemoryReclaim`, default `dropCache`; or `gradual`), so a VM that's never idle keeps it; with it `disabled`,
+  suggest `gradual`; `wsl --shutdown` frees it now but stops every distro and Docker. No button: Perch never edits
+  `.wslconfig` or stops the VM.
+- On the dev machine: `vmmemWSL` 3.9 GB = containers 274 MB + other Linux processes 256 MB + file cache 1.6 GB + kernel
+  684 MB + freed 1.1 GB. As the scope found, containers are about 7% of it.
+- **Not built:** per-process lists inside the VM (reading `/proc/*/status` over the share costs ~0.5 s for 118
+  processes), Docker on macOS (a Unix socket; with the mac head's phase).
 
 **Checkpoint 6.**
 

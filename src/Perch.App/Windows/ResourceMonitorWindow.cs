@@ -81,6 +81,14 @@ internal sealed class ResourceMonitorWindow : Window
     private int _liveTicks;
     private ProcessInspectorWindow? _inspector;
 
+    // Inside the WSL VM and Docker (SM6): read on a worker at most every VmInterval, and only while the Summary shows a
+    // VM process. A reading older than VmStale (the VM stopped, or the Summary went away) is dropped.
+    public static readonly TimeSpan VmInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan VmStale = TimeSpan.FromMinutes(2);
+    private LinuxVmSnapshot? _vm;
+    private DateTime _vmAskedAt = DateTime.MinValue;
+    private bool _vmReading;
+
     public ResourceMonitorWindow() : this(null, null, null) { }
 
     private readonly Func<AppSettings>? _effectiveSettings;
@@ -277,6 +285,7 @@ internal sealed class ResourceMonitorWindow : Window
         var recorder = _liveRecorder;
         _liveRecorder = null;
         _liveRecording = null;
+        _vmAskedAt = DateTime.MinValue;   // the next live start reads the VM at once
         if (recorder is null) return;
         recorder.Stop("closed");
         recorder.Dispose();
@@ -289,12 +298,14 @@ internal sealed class ResourceMonitorWindow : Window
         _liveAnalysing = true;
         var snapshot = recording.Snapshot();
         var sensors = _sensors?.Latest;   // installed RAM, the GPU's memory and its use per process
-        Task.Run(() => LiveSummary.Build(ResourceAnalysis.Build(snapshot), sensors)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
+        var vm = _vm is { } v && DateTime.UtcNow - v.AtUtc < VmStale ? v : null;
+        Task.Run(() => LiveSummary.Build(ResourceAnalysis.Build(snapshot), sensors, vm)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             _liveAnalysing = false;
             if (IsVisible && ReferenceEquals(_liveRecording, recording) && t.IsCompletedSuccessfully && t.Result is { } summary)
             {
                 _latestLive = summary;
+                MaybeReadVm(summary);
                 _sensorsPanel?.SetMachine(summary.Cpu, summary.RamTotal > 0 ? (double)summary.RamUsed / summary.RamTotal : 0);
                 if (_pausedAt is null) _summaryView.SetSummary(summary);
             }
@@ -304,6 +315,30 @@ internal sealed class ResourceMonitorWindow : Window
                 AnalyseLive();
             }
         }));
+    }
+
+    private void MaybeReadVm(LiveSummary summary)
+    {
+        bool vmShown = summary.Groups.Any(g => g.Procs.Any(p => LinuxVm.IsVmProcess(p.Proc.Name)));
+        if (!vmShown)
+        {
+            _vm = null;
+            return;
+        }
+        if (_vmReading || DateTime.UtcNow - _vmAskedAt < VmInterval) return;
+        _vmReading = true;
+        _vmAskedAt = DateTime.UtcNow;
+        var previous = _vm;
+        var recording = _liveRecording;
+        Task.Run(() => LinuxVmSnapshot.Parse(PlatformServices.LinuxVmReader.Read(wslVm: true))
+                .WithCpuFrom(previous, Environment.ProcessorCount))
+            .ContinueWith(t => Dispatcher.UIThread.Post(() =>
+            {
+                _vmReading = false;
+                if (!IsVisible || !ReferenceEquals(_liveRecording, recording) || !t.IsCompletedSuccessfully) return;
+                _vm = t.Result;
+                AnalyseLive();   // show it now rather than at the next tick
+            }));
     }
 
     // ── Process inspector ───────────────────────────────────────────────────
