@@ -10,7 +10,11 @@ namespace Perch.Platform.Windows;
 /// <list type="bullet">
 /// <item>ACPI thermal zones through PDH (<c>\Thermal Zone Information(*)</c>: high-precision temperature in tenths
 /// of a kelvin, and the passive limit that says the firmware is throttling);</item>
-/// <item>NVIDIA GPUs through <c>nvml.dll</c>, loaded only if the driver installed it;</item>
+/// <item>NVIDIA GPUs through <c>nvml.dll</c>, only on a detail read (the Resource monitor is open) and only if the
+/// driver installed it: the library costs Perch ~21 MB resident, so a tray that never opens the monitor never loads
+/// it. NVML is shut down again on the first plain read after the monitor closes, but the DLL itself stays mapped:
+/// once <c>nvmlInit</c> has run it pins itself in the process (FreeLibrary doesn't unload it; checked outside Perch
+/// too). The overlay chip gets GPU heat from a firmware thermal zone where there is one;</item>
 /// <item>disk temperatures through <c>IOCTL_STORAGE_QUERY_PROPERTY</c> on <c>\\.\PhysicalDriveN</c> opened with no
 /// access rights, which needs no admin;</item>
 /// <item>every graphics adapter's memory: DXGI for the sizes (once), the <c>GPU Adapter Memory</c> counters for the
@@ -42,7 +46,8 @@ public sealed class WindowsSensorReader : ISensorReader
             var temps = new List<TemperatureReading>();
             var gpus = new List<GpuAdapterReading>();
             try { ReadThermalZones(temps); } catch { }
-            try { _nvml.Read(temps, gpus); } catch { }
+            if (includeGpuDetail) { try { _nvml.Read(temps, gpus); } catch { } }
+            else _nvml.Release();
             if (includeDisks) { try { ReadDisks(temps); } catch { } }
             IReadOnlyList<GpuMemoryAdapter> adapters = [];
             IReadOnlyDictionary<int, GpuProcessUsage> processes = new Dictionary<int, GpuProcessUsage>();
@@ -406,6 +411,16 @@ public sealed class WindowsSensorReader : ISensorReader
             _ok = false;
             if (_lib != IntPtr.Zero) { try { NativeLibrary.Free(_lib); } catch { } }
             _lib = IntPtr.Zero;
+        }
+
+        /// <summary>Shuts NVML down (its threads and state) and drops our reference; the next <see cref="Read"/>
+        /// initialises it again. The DLL stays mapped regardless: NVML pins itself once initialised.</summary>
+        public void Release()
+        {
+            if (!_tried) return;
+            Dispose();
+            _tried = false;
+            _names.Clear();
         }
 
         public void Dispose()

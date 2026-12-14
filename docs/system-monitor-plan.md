@@ -101,9 +101,16 @@ public interface ISensorReader : IDisposable
 - **Thermal zones:** one PDH query with wildcard counters `\Thermal Zone Information(*)\High Precision Temperature`
   (tenths of kelvin; falls back to `Temperature`, whole kelvin) and `\Thermal Zone Information(*)\% Passive Limit`,
   read with `PdhGetFormattedCounterArrayW`. Same counters the scope measured, no admin.
-- **NVML:** `NativeLibrary.TryLoad("nvml.dll")` once; if it loads and `nvmlInit_v2` succeeds, per device:
+- **NVML:** `NativeLibrary.TryLoad("nvml.dll")`; if it loads and `nvmlInit_v2` succeeds, per device:
   name, `nvmlDeviceGetTemperature(GPU)`, `nvmlDeviceGetPowerUsage` (mW), `nvmlDeviceGetUtilizationRates`. Absent
-  or failing → never retried this run. NVIDIA only; other vendors get utilisation/memory from PDH and no GPU
+  or failing → not retried while loaded. **Only on detail reads** (the Resource monitor is open): the library costs
+  Perch ~21 MB resident (found with the SM5 inspector), so a tray that never opens the monitor never loads it, and
+  the overlay chip gets GPU heat from a firmware zone where there is one. A desktop with an NVIDIA card and no GPU
+  zone shows its GPU temperature only while the monitor is open (user's call, 2026-12-14). NVML is shut down on the
+  first plain read after the monitor closes, but **the DLL can't be unloaded**: once `nvmlInit` has run it pins
+  itself (checked outside Perch: init, shutdown, FreeLibrary, still mapped), so after the monitor's first opening
+  its ~21 MB image stays until Perch restarts. Keeping it out of process (spawning `nvidia-smi`) costs more than it
+  saves. NVIDIA only; other vendors get utilisation/memory from PDH and no GPU
   temperature beyond any `TGPU`-style thermal zone.
 - **Disks:** `\\.\PhysicalDrive0..15` opened with **zero access rights**, `IOCTL_STORAGE_QUERY_PROPERTY`
   `StorageDeviceTemperatureProperty` (52) for temperatures + warning/critical, `StorageDeviceProperty` (0) for the

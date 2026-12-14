@@ -2009,6 +2009,19 @@ internal static class HeadlessRenderer
         var log = new List<string>();
         try
         {
+            // NVML loads only while the Resource monitor is open (detail reads) and is freed after: check this
+            // process's own module list before any sensor read, then around a plain, a detail and another plain read.
+            var nvmlInspector = PlatformServices.ProcessInspector;
+            bool NvmlLoaded() => nvmlInspector.ReadDeep(Environment.ProcessId).Read?.Modules.Any(m => m.Name.Equals("nvml.dll", StringComparison.OrdinalIgnoreCase)) == true;
+            bool initially = NvmlLoaded();
+            PlatformServices.SensorReader.Read(includeDisks: false);
+            bool afterPlain = NvmlLoaded();
+            var detailRead = PlatformServices.SensorReader.Read(includeDisks: false, includeGpuDetail: true);
+            bool afterDetail = NvmlLoaded();
+            PlatformServices.SensorReader.Read(includeDisks: false);
+            bool afterRelease = NvmlLoaded();
+            log.Add($"nvml loaded: before any read {initially}, after a plain read {afterPlain}, after a detail read {afterDetail} ({detailRead.Gpus.Count} NVML devices), after the next plain read {afterRelease}");
+
             // The sample Summary at 1.5×, which once drew everything below the memory bar at 2.25×.
             var sample = SampleResourceRecording.Build();
             sample.TrimTicksBefore(sample.Ticks[^1].AtUtc - Windows.ResourceMonitorWindow.LiveWindow);
@@ -2058,6 +2071,8 @@ internal static class HeadlessRenderer
                     log.Add($"  thread {r.Thread.Tid} cpu {r.Thread.Cpu.TotalSeconds:0.00}s start {r.StartModule}+0x{r.StartOffset:x} {ProcessMemoryMath.StateText(r.Thread.State, r.Thread.WaitReason)}");
             }
             log.Add($"refused lsass: {ProcessInspection.Refuses(700, "lsass.exe") is not null}");
+
+
             var iw = new Windows.ProcessInspectorWindow(inspector) { Width = 900, Height = 760 };
             iw.Show();
             iw.Inspect(Environment.ProcessId, "perch", Environment.CommandLine);
