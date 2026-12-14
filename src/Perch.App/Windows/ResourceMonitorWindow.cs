@@ -79,6 +79,7 @@ internal sealed class ResourceMonitorWindow : Window
     private ResourceRecording? _liveRecording;
     private bool _liveAnalysing, _liveAgain;
     private int _liveTicks;
+    private ProcessInspectorWindow? _inspector;
 
     public ResourceMonitorWindow() : this(null, null, null) { }
 
@@ -195,6 +196,8 @@ internal sealed class ResourceMonitorWindow : Window
             UpdateChrome();
         };
         _timeline.FindingPicked += SelectFinding;
+        _summaryView.InspectRequested += proc => OpenInspector(proc, checkStillRunning: false);
+        _breakdown.InspectRequested += proc => OpenInspector(proc, checkStillRunning: true);
 
         _clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clock.Tick += (_, _) => UpdateChrome();
@@ -220,6 +223,7 @@ internal sealed class ResourceMonitorWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _clock.Stop();
+        _inspector?.Close();
         StopLive();
         if (_sensors is not null)
         {
@@ -300,6 +304,34 @@ internal sealed class ResourceMonitorWindow : Window
                 AnalyseLive();
             }
         }));
+    }
+
+    // ── Process inspector ───────────────────────────────────────────────────
+
+    // One inspector, retargeted. A process picked from a recording may have exited, or its pid been reused by another
+    // process since: only inspect it when a live process with that pid started when the recorded one did.
+    private void OpenInspector(ResourceProc proc, bool checkStillRunning)
+    {
+        if (checkStillRunning)
+        {
+            var live = PlatformServices.ProcessTable.Read(proc.Pid);
+            bool same = live is { StartUtc: { } started } && proc.StartUtc is { } recorded
+                        && Math.Abs((started - recorded).TotalSeconds) < 2;
+            if (!same)
+            {
+                _status.Text = $"{proc.Name} ({proc.Pid}) is no longer running, so there's nothing live to inspect.";
+                _status.Foreground = Palette.WarnBrush;
+                return;
+            }
+        }
+        if (_inspector is null || !_inspector.IsVisible)
+        {
+            _inspector = new ProcessInspectorWindow(PlatformServices.ProcessInspector);
+            _inspector.Closed += (_, _) => _inspector = null;
+            _inspector.Show(this);
+        }
+        else _inspector.Activate();
+        _inspector.Inspect(proc.Pid, proc.Name, proc.CommandLine);
     }
 
     // ── Pause ───────────────────────────────────────────────────────────────

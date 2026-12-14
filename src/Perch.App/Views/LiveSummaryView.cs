@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Perch.Avalonia.Rendering;
 using Perch.Avalonia.Theming;
@@ -22,6 +23,10 @@ internal sealed class LiveSummaryView : Control
     private LiveSummary? _summary;
     private readonly HashSet<string> _expanded = new();
     private readonly List<(Rect hit, string key)> _rowHits = new();
+    private readonly List<(Rect hit, ResourceProc proc)> _procHits = new();
+
+    /// <summary>"Inspect process…" from a process row's right-click menu.</summary>
+    public event Action<ResourceProc>? InspectRequested;
     private Point? _hover;
 
     // Only the groups named on the memory bar get a series colour, so a colour always means "that slice of the bar";
@@ -127,7 +132,7 @@ internal sealed class LiveSummaryView : Control
 
     private double Draw(DrawingContext? ctx, double width)
     {
-        if (ctx is not null) _rowHits.Clear();
+        if (ctx is not null) { _rowHits.Clear(); _procHits.Clear(); }
         double y = Pad;
         double inner = Math.Max(200, width - Pad * 2);
 
@@ -408,6 +413,7 @@ internal sealed class LiveSummaryView : Control
                     .Select(p => p with { Depth = 0 });
             foreach (var p in procs.Take(maxProcs))
             {
+                if (ctx is not null) _procHits.Add((new Rect(0, y, width, procH), p.Proc));
                 if (ctx is not null) PaintProc(ctx, p, y, procH, cpuX, memX, g,
                     _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent, s.GpuByPid);
                 y += procH;
@@ -501,6 +507,26 @@ internal sealed class LiveSummaryView : Control
 
     // ── Input ───────────────────────────────────────────────────────────────────
 
+    private void ShowProcMenu(ResourceProc proc)
+    {
+        var inspect = new MenuItem { Header = "Inspect process…" };
+        inspect.Click += (_, _) => InspectRequested?.Invoke(proc);
+        var items = new List<Control> { inspect, new Separator() };
+        void Copy(string header, string text)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += async (_, _) =>
+            {
+                try { if (TopLevel.GetTopLevel(this)?.Clipboard is { } clip) await clip.SetTextAsync(text); } catch { }
+            };
+            items.Add(item);
+        }
+        if (!string.IsNullOrEmpty(proc.CommandLine)) Copy("Copy command line", proc.CommandLine);
+        Copy("Copy process ID", proc.Pid.ToString());
+        Copy("Copy name", proc.Name);
+        new MenuFlyout { ItemsSource = items }.ShowAt(this, true);
+    }
+
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
@@ -520,6 +546,17 @@ internal sealed class LiveSummaryView : Control
     {
         base.OnPointerPressed(e);
         var point = e.GetCurrentPoint(this);
+        if (point.Properties.IsRightButtonPressed)
+        {
+            foreach (var (hit, proc) in _procHits)
+            {
+                if (!hit.Contains(point.Position)) continue;
+                ShowProcMenu(proc);
+                e.Handled = true;
+                return;
+            }
+            return;
+        }
         if (!point.Properties.IsLeftButtonPressed) return;
         foreach (var (hit, key) in _rowHits)
         {

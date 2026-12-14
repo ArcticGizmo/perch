@@ -1,6 +1,6 @@
 # System monitor: implementation plan
 
-Status: **in progress on branch `system-monitor`. SM1–SM4 built (checkpoints 1–4).** Turns `docs/system-monitor-scope.md` into build steps. The
+Status: **in progress on branch `system-monitor`. SM1–SM5 built (checkpoints 1–5).** Turns `docs/system-monitor-scope.md` into build steps. The
 scope doc keeps the research (capability matrix, unattributed memory, WSL findings); this doc is the build order,
 the design and the checkpoints.
 
@@ -266,11 +266,32 @@ rounded to 5°, so the wording doesn't reshuffle every tick.
 
 ### SM5 Process drill-down (scope R11)
 
-Unelevated, on demand, own-user processes only: per-thread CPU (from the snapshot's `SYSTEM_THREAD_INFORMATION`),
-hot threads' modules (`NtQueryInformationThread` start address → module), memory map summary (`VirtualQueryEx`
-walk: images, mapped files, heaps, stacks, private), working-set composition (`QueryWorkingSetEx`: private vs
-shared), loaded modules. SYSTEM/other-user processes show snapshot data and say more needs admin. Never opens
-lsass or protected processes.
+Built (checkpoint 5). Right-click a process row → **Inspect process…** (the Summary; the Recording breakdown too,
+"if still running": the window checks a live process with that pid started when the recorded one did) opens the
+**Process inspector** (`ProcessInspectorWindow`, one at a time, owned and closed by the Resource monitor).
+
+- **Seam** `IProcessInspector` (Core) with `WindowsProcessInspector`; `NullProcessInspector` for the mac head.
+  - **Threads** (any process, no handle): the `SYSTEM_THREAD_INFORMATION` entries after the process's entry in the
+    `SystemProcessInformation` snapshot (x64 layout: 256-byte process entry, 80-byte thread entries; kernel + user
+    time, priority, state, wait reason). Each thread's start address from
+    `NtQueryInformationThread(ThreadQuerySetWin32StartAddress)` (limited, then query access), read once per thread.
+    Refreshed every 2 s; CPU % is the delta between reads; the start address names a module + offset.
+  - **Deep read** (on open and on Refresh; one `PROCESS_QUERY_INFORMATION | PROCESS_VM_READ` handle; no process
+    memory is read): modules (`EnumProcessModulesEx` + `GetModuleInformation`), the memory map (`VirtualQueryEx`,
+    images named by module, mapped views by `GetMappedFileName` with device paths turned back into drive letters),
+    and the working set (`QueryWorkingSet`).
+- **`ProcessMemoryMath`** (Core, pure, tested): thread CPU deltas, module lookup, working-set composition (private /
+  shareable-but-unshared / shared, plus a proportional share that splits shared pages by share count, capped at 7
+  by Windows), and the memory map grouped as private data / one row per image / one per mapped file (a view with no
+  file is "Shared memory (no file behind it)", a pagefile-backed section) with committed, reserved and resident.
+- **Window:** name, pid, command line, "CPU · threads · working set (private, proportional share) · modules"; tabs
+  Threads (top 40 by CPU: thread, CPU, CPU time, started in, state), Memory (composition bar, totals per kind, top 60
+  groups) and Modules (by size; paths keep their file name). Paths trim from the front.
+- **Refused** (`ProcessInspection.Refuses`): pid 0/4, lsass, lsaiso, csrss, smss, wininit, winlogon, services, Registry,
+  Secure System, Memory Compression and the Defender/CrowdStrike agents, by name, before any handle is opened.
+  SYSTEM and other-user processes still show their threads (snapshot) and say the rest needs admin.
+- On the dev machine, inspecting Perch's own render process: 18 threads all with start modules, 104 modules, 2,146
+  regions, 209 MB working set (113 MB private, proportional share 127 MB).
 
 **Checkpoint 5.**
 

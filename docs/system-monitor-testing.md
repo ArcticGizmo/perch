@@ -94,3 +94,23 @@ has to throttle).
 | 5 | Header right-click → Quiet mode → 30 minutes | n/a | The bird sleeps (💤, no badge); the chip tooltip loses the forecast; within 5 s the monitor's sensor column loses the forecast and quips. Turn Quiet off and they come back |
 | 6 | Turn off **System metrics** with Perch feels the heat on | n/a | The bird keeps its badge (it holds its own sensor demand) |
 | 7 | If the machine ever throttles (chip goes red, "throttling") | n/a | Bird 🥵; quip "the bird has left the sauna 🧖"; the hidden **Sauna** badge unlocks (Achievements window, Special) |
+
+## SM5: process inspector
+
+Verified so far: unit tests (`ProcessInspectorTests`: thread CPU deltas, module lookup, working-set composition,
+region grouping with resident pages, thread states, the refusal list) and the window probe, which inspects the
+render process itself through the real Windows reads (`resource_window.txt`, `process_inspector_{threads,memory,modules}_1x.png`).
+**Not yet run live:** the 2 s thread refresh (the headless probe's timer doesn't tick, so its CPU column stays 0%),
+and inspecting another app's process.
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Resource monitor → Summary → open a group → right-click a process row | Nothing | Menu: **Inspect process…**, Copy command line / process ID / name |
+| 2 | Inspect a busy process (start the CPU hog from the SM2 steps, inspect its `powershell`) | n/a | Inspector opens on Threads; within 2–4 s one thread shows ~100% of a core's share, "Running", started in a module |
+| 3 | Memory tab | n/a | A working-set bar (private / shareable / shared) with the proportional share; totals for private, images and mapped files; groups with committed and resident; mapped file paths keep their file name when narrow |
+| 4 | Modules tab | n/a | Every DLL by size with its path |
+| 5 | Inspect a Chrome renderer, then **Refresh memory** after opening a heavy tab in it | n/a | Resident private data grows |
+| 6 | Inspect `MsMpEng` (Defender) or `lsass` from a group | n/a | Header explains Perch doesn't look inside security processes; no threads, no handle opened |
+| 7 | Inspect a SYSTEM service host (`svchost`) | n/a | Threads show (CPU, state; start module "—"); a notice says the rest needs admin |
+| 8 | Recording page → breakdown → right-click a process from an old recording | Copy items only | **Inspect process (if still running)…**; for one that has exited, the status line says so and nothing opens |
+| 9 | Close the Resource monitor with the inspector open | n/a | The inspector closes too |

@@ -2042,6 +2042,40 @@ internal static class HeadlessRenderer
             Pump(3, "resource_window_summary_again_1x.png");
             w.Close();
             sensors.Dispose();
+
+            // The process inspector on this very process (one the user owns): threads, memory and modules for real.
+            var inspector = PlatformServices.ProcessInspector;
+            var threads = inspector.ReadThreads(Environment.ProcessId);
+            var (deep, deepError) = inspector.ReadDeep(Environment.ProcessId);
+            log.Add($"inspector: {threads?.Count ?? -1} threads, {threads?.Count(t => t.StartAddress != 0) ?? 0} with start addresses; deep error: {deepError ?? "none"}");
+            if (deep is not null)
+            {
+                var ws = ProcessMemoryMath.Compose(deep.WorkingSet, deep.PageSize);
+                log.Add($"  modules {deep.Modules.Count}, regions {deep.Regions.Count}, ws pages {deep.WorkingSet.Length}: private {ResourceFormat.Bytes(ws.Private)}, sole {ResourceFormat.Bytes(ws.ShareableSole)}, shared {ResourceFormat.Bytes(ws.Shared)}, proportional {ResourceFormat.Bytes(ws.Proportional)}");
+                foreach (var g in ProcessMemoryMath.Group(deep.Regions, deep.WorkingSet, deep.PageSize).Take(6))
+                    log.Add($"  {g.Kind,-8} {g.Name,-60} committed {ResourceFormat.Bytes(g.Committed),8} resident {ResourceFormat.Bytes(g.Resident),8} regions {g.Regions}");
+                foreach (var r in ProcessMemoryMath.Threads(threads ?? [], null, 0, 1, deep.Modules).Take(5))
+                    log.Add($"  thread {r.Thread.Tid} cpu {r.Thread.Cpu.TotalSeconds:0.00}s start {r.StartModule}+0x{r.StartOffset:x} {ProcessMemoryMath.StateText(r.Thread.State, r.Thread.WaitReason)}");
+            }
+            log.Add($"refused lsass: {ProcessInspection.Refuses(700, "lsass.exe") is not null}");
+            var iw = new Windows.ProcessInspectorWindow(inspector) { Width = 900, Height = 760 };
+            iw.Show();
+            iw.Inspect(Environment.ProcessId, "perch", Environment.CommandLine);
+            foreach (var (tab, png, seconds) in new[] { (0, "process_inspector_threads_1x.png", 5.0), (1, "process_inspector_memory_1x.png", 1.0), (2, "process_inspector_modules_1x.png", 1.0) })
+            {
+                iw.ShowTabForRender(tab);
+                for (var until = DateTime.UtcNow.AddSeconds(seconds); DateTime.UtcNow < until; Thread.Sleep(50))
+                    Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                if (iw.CaptureRenderedFrame() is { } frame)
+                {
+                    using var fs = File.Create(Path.Combine(outDir, png));
+                    frame.Save(fs);
+                }
+                log.Add($"{png}: ok");
+            }
+            iw.Close();
         }
         catch (Exception ex)
         {
