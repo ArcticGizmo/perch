@@ -27,6 +27,20 @@ internal sealed class SensorsPanel : StackPanel
     private SensorSnapshot _latest = SensorSnapshot.Empty;
     private string? _renaming;
 
+    /// <summary>While frozen (the window's Pause) readings are still recorded but the rows don't redraw; unfreezing
+    /// shows the newest at once.</summary>
+    public bool Frozen
+    {
+        get => _frozen;
+        set
+        {
+            if (_frozen == value) return;
+            _frozen = value;
+            if (!value && _renaming is null) Rebuild();
+        }
+    }
+    private bool _frozen;
+
     /// <summary>Raised after a label, hidden flag or chip choice changed in <see cref="AppSettings"/>.</summary>
     public event Action? PrefsChanged;
 
@@ -47,7 +61,7 @@ internal sealed class SensorsPanel : StackPanel
             list.Add(t.Celsius);
             if (list.Count > HistoryLength) list.RemoveAt(0);
         }
-        if (_renaming is null) Rebuild();
+        if (_renaming is null && !_frozen) Rebuild();
     }
 
     private void Rebuild()

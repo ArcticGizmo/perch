@@ -57,3 +57,6 @@ on open (the hidden Recording timeline painted at width 0 and threw); fixed in 9
 | 10 | Switch to Recording, then Hooks, then back | n/a | Recording shows the last saved recording as before; the live sampler stops off Summary (Process Monitor: `perch` stops enumerating) and restarts on return with a fresh 5-minute window |
 | 11 | Start recording from the Summary | n/a | Switches to Recording and records as before |
 | 12 | Close the window with Summary showing | n/a | Sampling stops; the overlay chip keeps updating (its own demand) |
+| 13 | On the Summary, press **Pause** (or Space) | n/a | A "Paused at …, showing …" strip above the verdict; status "Paused at … · still sampling"; numbers, graphs and sensors stop moving; rows still expand on click |
+| 14 | Wait 20 s, then **Resume** (or Space) | n/a | Jumps straight to current numbers with the graphs filled in for the paused time (sampling never stopped) |
+| 15 | Pause, then double-click a sensor and rename it | n/a | The rename works while paused; Space inside the rename box types a space rather than resuming |

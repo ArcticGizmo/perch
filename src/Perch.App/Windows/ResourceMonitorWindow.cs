@@ -28,6 +28,7 @@ internal sealed class ResourceMonitorWindow : Window
     private readonly StackPanel _findings = new() { Spacing = 6, Margin = new Thickness(12, 0, 12, 12) };
     private readonly Button _startStop;
     private readonly Button _live;
+    private readonly Button _pause;
     private readonly Button _recordings;
     private readonly TextBlock _status;
     private readonly DispatcherTimer _clock;
@@ -101,6 +102,11 @@ internal sealed class ResourceMonitorWindow : Window
             Foreground = Palette.FgBrush, FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        // Pause freezes the Summary (and its sensors) for a look in a pinch; sampling carries on underneath, so Resume
+        // lands on a current five-minute window rather than a gap. Space toggles it too.
+        _pause = ToolbarButton("Pause", TogglePause);
+        _pause.MinWidth = 86;
+        ToolTip.SetTip(_pause, "Freeze the live view to inspect it (Space). Perch keeps sampling underneath.");
         _live = ToolbarButton("Follow live", () =>
         {
             _follow = true;
@@ -117,7 +123,7 @@ internal sealed class ResourceMonitorWindow : Window
         var right = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { _live, tabs, _recordings },
+            Children = { _pause, _live, tabs, _recordings },
         };
         var toolbar = new Grid
         {
@@ -221,7 +227,7 @@ internal sealed class ResourceMonitorWindow : Window
 
     private void OnSensors(SensorSnapshot snapshot)
     {
-        if (IsVisible) _sensorsPanel?.Update(snapshot);
+        if (IsVisible) _sensorsPanel?.Update(snapshot);   // a frozen panel records the reading without redrawing
     }
 
     // ── Live summary ────────────────────────────────────────────────────────
@@ -277,13 +283,36 @@ internal sealed class ResourceMonitorWindow : Window
         {
             _liveAnalysing = false;
             if (IsVisible && ReferenceEquals(_liveRecording, recording) && t.IsCompletedSuccessfully && t.Result is { } summary)
-                _summaryView.SetSummary(summary);
+            {
+                _latestLive = summary;
+                if (_pausedAt is null) _summaryView.SetSummary(summary);
+            }
             if (_liveAgain)
             {
                 _liveAgain = false;
                 AnalyseLive();
             }
         }));
+    }
+
+    // ── Pause ───────────────────────────────────────────────────────────────
+
+    private DateTime? _pausedAt;
+    private LiveSummary? _latestLive;
+
+    private void TogglePause() => SetPaused(_pausedAt is null);
+
+    private void SetPaused(bool paused)
+    {
+        if (paused == (_pausedAt is not null)) return;
+        _pausedAt = paused ? DateTime.Now : null;
+        _summaryView.PausedAt = _pausedAt;
+        if (_sensorsPanel is not null) _sensorsPanel.Frozen = paused;
+        // Resuming shows the newest analysis at once (sampling never stopped).
+        if (!paused && _latestLive is not null) _summaryView.SetSummary(_latestLive);
+        else _summaryView.InvalidateMeasure();
+        _summaryView.InvalidateVisual();
+        UpdateChrome();
     }
 
     /// <summary>The live sessions from the latest scan, so the recorder can keep their trees and label them.</summary>
@@ -508,10 +537,14 @@ internal sealed class ResourceMonitorWindow : Window
         _recordings.IsEnabled = !recording;
 
         int samples = _analysis?.TickCount ?? 0;
+        _pause.IsVisible = _page == Page.Summary;
+        _pause.Content = _pausedAt is null ? "Pause" : "Resume";
         if (!recording && _page == Page.Summary)
         {
-            _status.Text = _liveRecorder is not null ? "Live  ·  every 2 s  ·  last 5 minutes" : "Live view paused";
-            _status.Foreground = Palette.MutedBrush;
+            _status.Text = _pausedAt is { } at
+                ? $"Paused at {at:HH:mm:ss}  ·  still sampling"
+                : _liveRecorder is not null ? "Live  ·  every 2 s  ·  last 5 minutes" : "Live view stopped";
+            _status.Foreground = _pausedAt is null ? Palette.MutedBrush : Palette.AccentBrush;
         }
         else if (recording && _recording?.Header is { } h)
         {
@@ -660,6 +693,9 @@ internal sealed class ResourceMonitorWindow : Window
     /// <summary>The render harness switches pages by name (Summary, Recording, Hooks).</summary>
     internal void ShowPageForRender(string page) => ShowPage(Enum.Parse<Page>(page));
 
+    /// <summary>The render harness pauses and resumes the Summary.</summary>
+    internal void SetPausedForRender(bool paused) => SetPaused(paused);
+
     private void ShowPage(Page page, string? focusHook = null)
     {
         _page = page;
@@ -747,7 +783,16 @@ internal sealed class ResourceMonitorWindow : Window
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        int count = _analysis?.TickCount ?? 0;
+        // Space pauses/resumes the Summary, unless a text box (a sensor being renamed) has the key.
+        if (e.Key == Key.Space && _page == Page.Summary && e.Source is not TextBox)
+        {
+            TogglePause();
+            e.Handled = true;
+            base.OnKeyDown(e);
+            return;
+        }
+        // The arrows scrub the recording's cursor, so only on its page.
+        int count = _page == Page.Recording ? _analysis?.TickCount ?? 0 : 0;
         int? to = e.Key switch
         {
             Key.Left when count > 0 => Math.Max(0, _cursor - 1),

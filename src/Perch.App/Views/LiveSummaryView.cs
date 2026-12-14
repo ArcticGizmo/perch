@@ -33,6 +33,10 @@ internal sealed class LiveSummaryView : Control
     /// <summary>Shown above the verdict before the first sample, and when the sampler couldn't start.</summary>
     public string? Placeholder { get; set; } = "Measuring… the first reading lands in a couple of seconds.";
 
+    /// <summary>When set, the view is frozen on its last summary (the window's Pause): a strip above the verdict says
+    /// since when.</summary>
+    public DateTime? PausedAt { get; set; }
+
     public void SetSummary(LiveSummary? summary)
     {
         _summary = summary;
@@ -100,6 +104,7 @@ internal sealed class LiveSummaryView : Control
             return y + intro.Height + Pad;
         }
 
+        if (PausedAt is { } at) y = DrawPaused(ctx, at, s, y, inner) + 10;
         y = DrawVerdict(ctx, s, y, inner);
         y += Gap + 4;
         y = DrawCards(ctx, s, y, inner);
@@ -108,6 +113,23 @@ internal sealed class LiveSummaryView : Control
         y += Gap + 8;
         y = DrawGroups(ctx, s, y, width);
         return y + Pad;
+    }
+
+    // ── Paused strip ────────────────────────────────────────────────────────────
+
+    private static double DrawPaused(DrawingContext? ctx, DateTime pausedAt, LiveSummary s, double y, double inner)
+    {
+        var text = OverlayDraw.Text(
+            $"⏸  Paused at {pausedAt:HH:mm:ss}, showing {s.AtUtc.ToLocalTime():HH:mm:ss}  ·  Space or Resume to go live",
+            Size, Palette.AccentBrush, FontWeight.SemiBold);
+        double h = text.Height + 10;
+        if (ctx is not null)
+        {
+            OverlayDraw.Panel(ctx, new Rect(Pad, y, inner, h), OverlayDraw.Brush(Palette.Accent, 0.10),
+                OverlayDraw.Pen(OverlayDraw.Brush(Palette.Accent, 0.45), 1), 6);
+            OverlayDraw.TextLeftMid(ctx, text, Pad + 10, y + h / 2);
+        }
+        return y + h;
     }
 
     // ── Verdict ─────────────────────────────────────────────────────────────────

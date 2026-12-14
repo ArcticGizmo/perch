@@ -197,6 +197,9 @@ Built (checkpoint 2). As built:
   reading; double-click or right-click → Rename (inline), Reset name, Show this on the overlay chip, Hide/Show;
   hidden sensors listed greyed at the bottom; NVML GPUs with utilisation, power and temperature. Edits write
   `AppSettings` and the App saves and re-gates the overlay chip. The window holds a sensor demand while open.
+- **Pause / Resume** (toolbar, or Space): freezes the Summary and the sensor column for a look in a pinch, with a
+  "Paused at …, showing …" strip above the verdict; rows still expand and sensors can still be edited. Sampling
+  carries on underneath, so Resume shows a current window at once rather than a gap.
 - **Not built (dropped or moved):** "Record from here" seeding a recording with the window (Start recording simply
   starts one); per-core CPU, disk and network throughput rows (no culprit value; revisit if wanted).
 
@@ -255,6 +258,13 @@ Advice: `autoMemoryReclaim`.
 ### Deferred: R6 elevated helper
 
 Revisit after SM5. Default answer: offer to open WPR/RAMMap when a kernel-pool or overhead-growth finding fires.
+
+## Follow-ups (not yet scheduled)
+
+- **Delete a recording.** The Recordings menu lists saved recordings but can't remove one; only the keep-newest-20
+  retention ever deletes. Add a delete action (per recording in the Recordings menu, with a confirm, and for the one
+  currently open), removing the `.jsonl` from `ResourceRecordingStore.Directory`. Never offered while that recording
+  is being written.
 
 ## Settings added
 

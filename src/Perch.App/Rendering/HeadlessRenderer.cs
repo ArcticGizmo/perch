@@ -1998,6 +1998,9 @@ internal static class HeadlessRenderer
                 log.Add($"{png}: ok");
             }
             Pump(7, "resource_window_summary_1x.png");
+            w.SetPausedForRender(true);
+            Pump(3, "resource_window_paused_1x.png");
+            w.SetPausedForRender(false);
             w.ShowPageForRender("Recording");
             Pump(2, "resource_window_recording_1x.png");
             w.ShowPageForRender("Summary");
