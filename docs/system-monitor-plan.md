@@ -191,7 +191,8 @@ Built (checkpoint 2). As built:
 - **View** (`LiveSummaryView`, one measure-or-paint `Draw`): verdict box, CPU / Memory / Commit cards (sparklines,
   commit as a gauge), the memory bar with a legend, and "What's using it now": up to 12 groups with CPU and memory
   sparklines over the window; the culprit row is washed; a click opens its processes (a tree for small groups, the
-  heaviest 12 flat for big ones). Only groups on the memory bar get a series colour (kept while they stay on it), the
+  heaviest 12 flat for big ones), each process with share bars of the whole group's CPU and memory (a grandchild
+  against the group, not its parent). Only groups on the memory bar get a series colour (kept while they stay on it), the
   rest draw neutral, so a colour always means "that slice of the bar".
 - **Sensors column** (`SensorsPanel`, real controls): every sensor with level dot, label, 5-minute sparkline and
   reading; double-click or right-click → Rename (inline), Reset name, Show this on the overlay chip, Hide/Show;

@@ -842,6 +842,9 @@ internal static class HeadlessRenderer
             var sampleSummary = LiveSummary.Build(ResourceAnalysis.Build(sample));
             var summaryView = new LiveSummaryView { Width = 820 };
             summaryView.SetSummary(sampleSummary);
+            // Open the sessions too: their processes are a tree (claude → node → …), each with its share of the whole group.
+            foreach (var g in sampleSummary?.Groups.Where(g => g.Group.Kind == ResourceGroupKind.Session) ?? [])
+                summaryView.Expand(g.Group.Key);
             RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1x.png"), 96);
             RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1.5x.png"), 144);
             var placeholder = new LiveSummaryView { Width = 820 };
@@ -863,7 +866,10 @@ internal static class HeadlessRenderer
             var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording));
             var liveView = new LiveSummaryView { Width = 820 };
             liveView.SetSummary(liveSummary);
+            // The biggest group (flat, heaviest first) and the first small one with a tree, if any.
             if (liveSummary?.Groups.FirstOrDefault() is { } firstGroup) liveView.Expand(firstGroup.Group.Key);
+            if (liveSummary?.Groups.FirstOrDefault(g => g.Procs.Count is > 1 and <= 12 && g.Procs.Any(p => p.Depth > 0)) is { } treeGroup)
+                liveView.Expand(treeGroup.Group.Key);
             RenderControl(liveView, Path.Combine(outDir, "resource_summary_live_1x.png"), 96);
             if (liveSummary is { } ls)
                 File.WriteAllLines(Path.Combine(outDir, "resource_summary_live.txt"),
@@ -1981,6 +1987,13 @@ internal static class HeadlessRenderer
         var log = new List<string>();
         try
         {
+            // The sample Summary at 1.5×, which once drew everything below the memory bar at 2.25×.
+            var sample = SampleResourceRecording.Build();
+            sample.TrimTicksBefore(sample.Ticks[^1].AtUtc - Windows.ResourceMonitorWindow.LiveWindow);
+            var scaled = new LiveSummaryView { Width = 820 };
+            scaled.SetSummary(LiveSummary.Build(ResourceAnalysis.Build(sample)));
+            RenderControl(scaled, Path.Combine(outDir, "resource_window_summary_scaled_1.5x.png"), 144);
+
             var sensors = new SensorMonitorHost(PlatformServices.SensorReader);
             var w = new Windows.ResourceMonitorWindow(sensors, new AppSettings(), () => { }) { Width = 1180, Height = 880 };
             w.Show();

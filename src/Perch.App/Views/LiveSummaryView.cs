@@ -222,22 +222,21 @@ internal sealed class LiveSummaryView : Control
         const double barH = 22;
         if (ctx is not null)
         {
+            // No rounded clip: popping PushClip(RoundedRect) re-applied the DPI scale in a 1.5× render, drawing
+            // everything after the bar at 2.25×. Plain segments over a rounded track instead.
             var bar = new Rect(Pad, y, inner, barH);
-            using (ctx.PushClip(new RoundedRect(bar, 6)))
+            OverlayDraw.Panel(ctx, bar, Palette.TrackBrush, null, 4);
+            double x = Pad;
+            foreach (var m in s.Memory)
             {
-                ctx.FillRectangle(Palette.TrackBrush, bar);
-                double x = Pad;
-                foreach (var m in s.Memory)
+                double w = inner * m.Bytes / total;
+                if (m.Kind != MemorySegmentKind.Free && w > 0)
                 {
-                    double w = inner * m.Bytes / total;
-                    if (m.Kind != MemorySegmentKind.Free)
-                    {
-                        ctx.FillRectangle(OverlayDraw.Brush(SegmentColor(m, GroupColor), m.Kind == MemorySegmentKind.Overhead ? 0.45 : 0.9),
-                            new Rect(x, y, Math.Max(0, w), barH));
-                        if (w > 2) ctx.FillRectangle(Palette.FormBgBrush, new Rect(x + w - 1, y, 1, barH));
-                    }
-                    x += w;
+                    ctx.FillRectangle(OverlayDraw.Brush(SegmentColor(m, GroupColor), m.Kind == MemorySegmentKind.Overhead ? 0.45 : 0.9),
+                        new Rect(x, y, w, barH));
+                    if (w > 2) ctx.FillRectangle(Palette.FormBgBrush, new Rect(x + w - 1, y, 1, barH));
                 }
+                x += w;
             }
         }
         y += barH + 10;
@@ -338,7 +337,8 @@ internal sealed class LiveSummaryView : Control
                     .Select(p => p with { Depth = 0 });
             foreach (var p in procs.Take(maxProcs))
             {
-                if (ctx is not null) PaintProc(ctx, p, y, procH, cpuX, memX);
+                if (ctx is not null) PaintProc(ctx, p, y, procH, cpuX, memX, g,
+                    _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent);
                 y += procH;
             }
             if (g.Procs.Count > maxProcs)
@@ -353,7 +353,8 @@ internal sealed class LiveSummaryView : Control
         return y;
     }
 
-    private static void PaintProc(DrawingContext ctx, BreakdownProc p, double y, double h, double cpuX, double memX)
+    private static void PaintProc(DrawingContext ctx, BreakdownProc p, double y, double h, double cpuX, double memX,
+        LiveGroupRow group, Color color)
     {
         double mid = y + h / 2;
         double x = Pad + 34 + 14 * p.Depth;
@@ -362,10 +363,29 @@ internal sealed class LiveSummaryView : Control
         string name = $"{ResourceAnalysis.ToolLabel(p.Proc)} ({p.Proc.Pid})";
         OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(OverlayDraw.Truncate(name, SmallSize, Math.Max(40, cpuX - 16 - x)), SmallSize,
             Palette.FgBrush), x, mid);
+        // Each process's share of its whole group (not of its parent), in the column's graph slot, so the heaviest
+        // child stands out at a glance however deep it sits in the tree.
+        ShareBar(ctx, new Rect(cpuX, mid - 3, SparkW, 6), group.Cpu > 0 ? p.Sample.Cpu / group.Cpu : null, color);
+        ShareBar(ctx, new Rect(memX, mid - 3, SparkW, 6), group.Memory > 0 ? (double)p.Sample.Memory / group.Memory : null, color);
         var cpu = OverlayDraw.Text(ResourceFormat.Percent(p.Sample.Cpu), SmallSize, Palette.MutedBrush);
         OverlayDraw.TextLeftMid(ctx, cpu, cpuX + SparkW + 8 + CpuValueW - cpu.Width, mid);
         var mem = OverlayDraw.Text(ResourceFormat.Bytes(p.Sample.Memory), SmallSize, Palette.MutedBrush);
         OverlayDraw.TextLeftMid(ctx, mem, memX + SparkW + 8 + MemValueW - mem.Width, mid);
+    }
+
+    // A share of the group: a thin track filled to the share, with the share as a percentage to its right. No share
+    // (the group uses none of it) draws the empty track and a dash.
+    private static void ShareBar(DrawingContext ctx, Rect slot, double? share, Color color)
+    {
+        string label = share is { } v ? ResourceFormat.Percent(v * 100) : "—";
+        var text = OverlayDraw.Text(label, SmallSize - 0.5, share is >= 0.5 ? Palette.FgBrush : Palette.MutedBrush,
+            share is >= 0.5 ? FontWeight.SemiBold : FontWeight.Normal);
+        const double textW = 34;
+        var track = new Rect(slot.X, slot.Y, Math.Max(10, slot.Width - textW), slot.Height);
+        OverlayDraw.Pill(ctx, Palette.TrackBrush, track);
+        if (share is > 0)
+            OverlayDraw.Pill(ctx, OverlayDraw.Brush(color), track.WithWidth(Math.Max(track.Height, track.Width * Math.Min(1, share.Value))));
+        OverlayDraw.TextLeftMid(ctx, text, slot.Right - text.Width, slot.Y + slot.Height / 2);
     }
 
     // ── Drawing helpers ─────────────────────────────────────────────────────────
