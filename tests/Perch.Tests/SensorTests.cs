@@ -153,9 +153,11 @@ public sealed class SensorTests
     private sealed class FakeReader : ISensorReader
     {
         public readonly List<bool> Calls = new();
-        public SensorSnapshot Read(bool includeDisks)
+        public readonly List<bool> DetailCalls = new();
+        public SensorSnapshot Read(bool includeDisks, bool includeGpuDetail = false)
         {
             Calls.Add(includeDisks);
+            DetailCalls.Add(includeGpuDetail);
             var temps = new List<TemperatureReading> { Zone("TSOC", 70 + Calls.Count) };
             if (includeDisks) temps.Add(new TemperatureReading("disk:0", "d", SensorSource.Disk, 40));
             return new SensorSnapshot(DateTime.UtcNow, temps, []);
@@ -175,6 +177,20 @@ public sealed class SensorTests
         Assert.True(m.IsRunning);
         m.SetDemand("window", false);
         Assert.False(m.IsRunning);
+    }
+
+    [Fact]
+    public void Gpu_detail_is_read_only_while_a_detail_demand_is_held()
+    {
+        var reader = new FakeReader();
+        using var m = new SensorMonitor(reader);
+        m.SetDemand("chip", true);
+        m.Sample();
+        m.SetDemand("window", true, gpuDetail: true);
+        m.Sample();
+        m.SetDemand("window", false);
+        m.Sample();
+        Assert.Equal([false, true, false], reader.DetailCalls);
     }
 
     [Fact]

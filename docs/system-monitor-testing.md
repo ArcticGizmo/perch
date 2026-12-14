@@ -60,3 +60,20 @@ on open (the hidden Recording timeline painted at width 0 and threw); fixed in 9
 | 13 | On the Summary, press **Pause** (or Space) | n/a | A "Paused at …, showing …" strip above the verdict; status "Paused at … · still sampling"; numbers, graphs and sensors stop moving; rows still expand on click |
 | 14 | Wait 20 s, then **Resume** (or Space) | n/a | Jumps straight to current numbers with the graphs filled in for the paused time (sampling never stopped) |
 | 15 | Pause, then double-click a sensor and rename it | n/a | The rename works while paused; Space inside the rename box types a space rather than resuming |
+
+## SM3: GPU and unified memory
+
+Verified so far: unit tests (`GpuMemoryTests`: counter parsing, utilisation and per-process folds, the carve-out /
+discrete / unknown layouts with the dev machine's numbers, the Summary's bar and GPU rows; `SensorTests`: GPU detail
+only on a detail demand) and the render: `resource_summary_live.txt` on the dev machine reads 128 GB installed =
+94.5 visible + 31.9 GPU (3.8 in use) + 1.6 firmware, 584 MB shared GPU memory, and per-process GPU (dwm 1.5 GB,
+hypertree, chrome…). **Not yet run live:** the window refreshing GPU figures every 5 s.
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Open the Resource monitor's Summary | The bar ends at the RAM Windows sees; "41 GB in use of 94 GB" | Header adds "· 128 GB installed"; after a white divider the bar shows **GPU memory in use** (solid), **Reserved for the GPU, free** (hatched) and **Firmware & hardware reserved**; the legend adds **GPU (shared system memory)** |
+| 2 | Compare with Task Manager → Performance → GPU | n/a | "Dedicated GPU memory" ≈ GPU memory in use; "Shared GPU memory" ≈ GPU (shared system memory) |
+| 3 | Open a GPU-heavy page (a WebGL demo, or a 4K video) in Chrome; wait 10 s | n/a | Chrome's row gains/grows "GPU … · N%"; its GPU process row shows "· GPU …"; GPU memory in use grows; close the tab and it falls back |
+| 4 | Sensors column → GPU | NVML name, load, power, temperature | Adds "x of 32 GB dedicated · y shared" for the N1X; the NPU listed after |
+| 5 | Overlay chip still updates with the window closed | n/a | Yes; the chip's sampler doesn't read per-process GPU counters (no detail without the window) |
+| 6 | On a machine with a discrete GPU (if one is to hand) | n/a | No GPU slices on the bar; one line "Graphics card memory: x in use of y (on the card, not in RAM)" under the legend |

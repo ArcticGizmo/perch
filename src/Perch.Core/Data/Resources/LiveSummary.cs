@@ -1,3 +1,6 @@
+using Perch.Data.Sensors;
+using Perch.Platform;
+
 namespace Perch.Data.Resources;
 
 /// <summary>Which resource the verdict is about.</summary>
@@ -8,7 +11,17 @@ public enum VerdictResource { None, Cpu, Memory }
 public sealed record LiveVerdict(string Headline, string Detail, VerdictResource Resource, string? GroupKey);
 
 /// <summary>What a slice of the memory bar is.</summary>
-public enum MemorySegmentKind { Group, OtherApps, Kernel, Overhead, Free }
+public enum MemorySegmentKind
+{
+    Group, OtherApps, Kernel,
+    /// <summary>System RAM the GPU borrowed: in use, but owned by no process.</summary>
+    GpuShared,
+    Overhead, Free,
+    /// <summary>Beyond what Windows sees: the GPU's carve-out of installed RAM, in use and free.</summary>
+    GpuInUse, GpuReserved,
+    /// <summary>Installed RAM neither Windows nor the GPU has: firmware and hardware reserved.</summary>
+    FirmwareReserved,
+}
 
 /// <summary>One slice of the whole-memory bar.</summary>
 public sealed record MemorySegment(string Key, string Label, long Bytes, MemorySegmentKind Kind);
@@ -21,7 +34,12 @@ public sealed record LiveGroupRow(
     long Memory,
     IReadOnlyList<double> CpuSeries,
     IReadOnlyList<long> MemorySeries,
-    IReadOnlyList<BreakdownProc> Procs);
+    IReadOnlyList<BreakdownProc> Procs)
+{
+    /// <summary>GPU memory its processes allocated, and its busiest process's GPU use (0 without GPU detail).</summary>
+    public long GpuMemory { get; init; }
+    public double GpuPercent { get; init; }
+}
 
 /// <summary>
 /// The Resource monitor's live Summary (docs/system-monitor-plan.md SM2), built from an analysis of the rolling
@@ -42,6 +60,12 @@ public sealed record LiveSummary(
     IReadOnlyList<MemorySegment> Memory,
     IReadOnlyList<LiveGroupRow> Groups)
 {
+    /// <summary>Installed RAM and the GPU's share of it, when the sensors could read them (null otherwise).</summary>
+    public MemoryLayout? Layout { get; init; }
+
+    /// <summary>GPU use by process id at the newest sensor read (empty without GPU detail).</summary>
+    public IReadOnlyDictionary<int, GpuProcessUsage> GpuByPid { get; init; } = new Dictionary<int, GpuProcessUsage>();
+
     /// <summary>The verdict averages this many recent ticks, so a one-tick blip doesn't swap the culprit.</summary>
     public const int VerdictTicks = 3;
     public const double BusyCpuPercent = 50;
@@ -50,7 +74,9 @@ public sealed record LiveSummary(
     public const int MemoryBarGroups = 6;
     public const int MaxRows = 12;
 
-    public static LiveSummary? Build(ResourceAnalysis analysis)
+    /// <param name="sensors">The newest sensor read, for installed RAM, the GPU's memory and GPU use per process;
+    /// null leaves the bar at the RAM Windows sees and the rows without GPU figures.</param>
+    public static LiveSummary? Build(ResourceAnalysis analysis, SensorSnapshot? sensors = null)
     {
         var recording = analysis.Recording;
         var ticks = recording.Ticks;
@@ -87,7 +113,16 @@ public sealed record LiveSummary(
             .Select(x =>
             {
                 var e = series[x.b.Group.Key];
-                return new LiveGroupRow(x.b.Group, x.b.Cpu, x.b.Memory, e.cpu, e.mem, x.b.Procs);
+                long gpuMem = 0;
+                double gpuPct = 0;
+                if (sensors is not null)
+                    foreach (var p in x.b.Procs)
+                        if (sensors.GpuProcesses.TryGetValue(p.Proc.Pid, out var gpu))
+                        {
+                            gpuMem += gpu.CommittedBytes;
+                            gpuPct = Math.Min(100, gpuPct + gpu.UtilizationPercent);
+                        }
+                return new LiveGroupRow(x.b.Group, x.b.Cpu, x.b.Memory, e.cpu, e.mem, x.b.Procs) { GpuMemory = gpuMem, GpuPercent = gpuPct };
             })
             .ToList();
 
@@ -95,9 +130,16 @@ public sealed record LiveSummary(
         var verdict = BuildVerdict(breakdown, AvgCpu, cpuNow, last.RamUsed, total);
         int processes = last.Procs.Count + last.Rest.Count;
 
+        var layout = sensors is { InstalledRamBytes: > 0 } || sensors?.Adapters.Count > 0
+            ? MemoryLayout.Build(sensors!.InstalledRamBytes, total, sensors.Adapters)
+            : null;
         return new LiveSummary(last.AtUtc, last.Cpu, last.RamUsed, total, last.CommitUsed, last.CommitLimit, processes,
             ticks.Select(t => t.Cpu).ToList(), ticks.Select(t => t.RamUsed).ToList(),
-            verdict, MemoryBar(breakdown, last, total), rows);
+            verdict, MemoryBar(breakdown, last, total, layout), rows)
+        {
+            Layout = layout,
+            GpuByPid = sensors?.GpuProcesses ?? new Dictionary<int, GpuProcessUsage>(),
+        };
     }
 
     // ── Verdict ─────────────────────────────────────────────────────────────────
@@ -171,7 +213,8 @@ public sealed record LiveSummary(
 
     // ── Memory bar ──────────────────────────────────────────────────────────────
 
-    internal static IReadOnlyList<MemorySegment> MemoryBar(IReadOnlyList<BreakdownGroup> groups, ResourceTick tick, long total)
+    internal static IReadOnlyList<MemorySegment> MemoryBar(IReadOnlyList<BreakdownGroup> groups, ResourceTick tick, long total,
+        MemoryLayout? layout = null)
     {
         var segments = new List<MemorySegment>();
         var byMemory = groups.OrderByDescending(g => g.Memory).ToList();
@@ -198,10 +241,29 @@ public sealed record LiveSummary(
             }
         }
         long overhead = Math.Max(0, tick.RamUsed - accounted);
+        // The GPU's borrowed system RAM is in use but in no process's working set: name it, out of the overhead.
+        long gpuShared = Math.Min(overhead, layout?.GpuSharedUsedBytes ?? 0);
+        if (gpuShared > 0)
+        {
+            segments.Add(new MemorySegment("gpu-shared", "GPU (shared system memory)", gpuShared, MemorySegmentKind.GpuShared));
+            overhead -= gpuShared;
+        }
         if (overhead > 0)
             segments.Add(new MemorySegment("overhead", "Shared and system overhead (estimated)", overhead, MemorySegmentKind.Overhead));
         if (total > tick.RamUsed)
             segments.Add(new MemorySegment("free", "Available", total - tick.RamUsed, MemorySegmentKind.Free));
+
+        // Beyond what Windows sees: the GPU's carve-out on a unified-memory machine, then firmware.
+        if (layout is { UnifiedGpu: true })
+        {
+            if (layout.GpuReservedUsedBytes > 0)
+                segments.Add(new MemorySegment("gpu-used", "GPU memory in use", layout.GpuReservedUsedBytes, MemorySegmentKind.GpuInUse));
+            if (layout.GpuReservedBytes > layout.GpuReservedUsedBytes)
+                segments.Add(new MemorySegment("gpu-free", "Reserved for the GPU, free", layout.GpuReservedBytes - layout.GpuReservedUsedBytes,
+                    MemorySegmentKind.GpuReserved));
+        }
+        if (layout is { FirmwareReservedBytes: > 0 })
+            segments.Add(new MemorySegment("firmware", "Firmware & hardware reserved", layout.FirmwareReservedBytes, MemorySegmentKind.FirmwareReserved));
         return segments;
     }
 }

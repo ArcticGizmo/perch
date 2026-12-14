@@ -73,8 +73,42 @@ internal sealed class LiveSummaryView : Control
         MemorySegmentKind.OtherApps => Palette.Active.TeamGray.ToColor(),
         MemorySegmentKind.Kernel => Palette.Idle,
         MemorySegmentKind.Overhead => Palette.Muted,
+        MemorySegmentKind.GpuShared or MemorySegmentKind.GpuInUse or MemorySegmentKind.GpuReserved => Palette.Accent,
+        MemorySegmentKind.FirmwareReserved => Palette.Muted,
         _ => Palette.Active.Track.ToColor(),
     };
+
+    private static double SegmentOpacity(MemorySegmentKind kind) => kind switch
+    {
+        MemorySegmentKind.Overhead => 0.45,
+        MemorySegmentKind.GpuShared => 0.6,
+        MemorySegmentKind.GpuReserved => 0.22,
+        MemorySegmentKind.FirmwareReserved => 0.18,
+        _ => 0.9,
+    };
+
+    // The GPU's slices are hatched so they never read as an application whose series colour happens to match.
+    private static bool Hatched(MemorySegmentKind kind) =>
+        kind is MemorySegmentKind.GpuShared or MemorySegmentKind.GpuInUse or MemorySegmentKind.GpuReserved;
+
+    private static void FillSegment(DrawingContext ctx, Rect r, MemorySegment m, Func<string, Color> group)
+    {
+        ctx.FillRectangle(OverlayDraw.Brush(SegmentColor(m, group), SegmentOpacity(m.Kind)), r);
+        if (Hatched(m.Kind)) Hatch(ctx, r, OverlayDraw.Pen(OverlayDraw.Brush(Palette.Accent, 0.9), 1.2));
+    }
+
+    // 45° lines every 6 px, cut to the rectangle by hand (a clip's pop has misbehaved at non-100% scaling).
+    private static void Hatch(DrawingContext ctx, Rect r, IPen pen)
+    {
+        if (r.Width <= 0 || r.Height <= 0) return;
+        for (double k = r.Left - r.Height; k < r.Right; k += 6)
+        {
+            double x0 = k, y0 = r.Bottom, x1 = k + r.Height, y1 = r.Top;
+            if (x0 < r.Left) { y0 -= r.Left - x0; x0 = r.Left; }
+            if (x1 > r.Right) { y1 += x1 - r.Right; x1 = r.Right; }
+            if (x1 > x0) ctx.DrawLine(pen, new Point(x0, y0), new Point(x1, y1));
+        }
+    }
 
     protected override global::Avalonia.Size MeasureOverride(global::Avalonia.Size availableSize)
     {
@@ -211,7 +245,9 @@ internal sealed class LiveSummaryView : Control
     {
         var caption = OverlayDraw.Text("Where your memory is", 14, Palette.TitleBrush, FontWeight.Bold);
         long total = Math.Max(1, s.Memory.Sum(m => m.Bytes));
-        var right = OverlayDraw.Text($"{ResourceFormat.Bytes(s.RamUsed)} in use of {ResourceFormat.Bytes(s.RamTotal)}", Size, Palette.MutedBrush);
+        string installed = s.Layout is { InstalledBytes: > 0 } l && l.InstalledBytes > s.RamTotal
+            ? $"  ·  {ResourceFormat.Bytes(l.InstalledBytes)} installed" : "";
+        var right = OverlayDraw.Text($"{ResourceFormat.Bytes(s.RamUsed)} in use of {ResourceFormat.Bytes(s.RamTotal)}{installed}", Size, Palette.MutedBrush);
         if (ctx is not null)
         {
             ctx.DrawText(caption, new Point(Pad, y));
@@ -232,11 +268,13 @@ internal sealed class LiveSummaryView : Control
                 double w = inner * m.Bytes / total;
                 if (m.Kind != MemorySegmentKind.Free && w > 0)
                 {
-                    ctx.FillRectangle(OverlayDraw.Brush(SegmentColor(m, GroupColor), m.Kind == MemorySegmentKind.Overhead ? 0.45 : 0.9),
-                        new Rect(x, y, w, barH));
+                    FillSegment(ctx, new Rect(x, y, w, barH), m, GroupColor);
                     if (w > 2) ctx.FillRectangle(Palette.FormBgBrush, new Rect(x + w - 1, y, 1, barH));
                 }
                 x += w;
+                // Where Windows' RAM ends and the memory it never sees (the GPU's carve-out, firmware) begins.
+                if (m.Kind < MemorySegmentKind.GpuInUse && NextIsHidden(s.Memory, m))
+                    ctx.FillRectangle(Palette.FgBrush, new Rect(x - 1, y - 3, 2, barH + 6));
             }
         }
         y += barH + 10;
@@ -257,12 +295,39 @@ internal sealed class LiveSummaryView : Control
                 if (m.Kind == MemorySegmentKind.Free)
                     OverlayDraw.Panel(ctx, swatch, Palette.TrackBrush, OverlayDraw.Pen(Palette.BorderBrush, 1), 2);
                 else
-                    OverlayDraw.Panel(ctx, swatch, OverlayDraw.Brush(SegmentColor(m, GroupColor), m.Kind == MemorySegmentKind.Overhead ? 0.45 : 0.9), null, 2);
+                    FillSegment(ctx, swatch, m, GroupColor);
                 OverlayDraw.TextLeftMid(ctx, ft, lx + 14, mid);
             }
             lx += w;
         }
-        return y + lineH;
+        y += lineH;
+
+        // A discrete card's memory is its own, never part of installed RAM: one line under the legend.
+        if (s.Layout is { UnifiedGpu: false, DiscreteVramBytes: > 0 } d)
+        {
+            var vram = OverlayDraw.Text($"Graphics card memory: {ResourceFormat.Bytes(d.DiscreteVramUsedBytes)} in use of {ResourceFormat.Bytes(d.DiscreteVramBytes)} (on the card, not in RAM)",
+                SmallSize, Palette.MutedBrush);
+            ctx?.DrawText(vram, new Point(Pad, y + 2));
+            y += vram.Height + 6;
+        }
+        return y;
+    }
+
+    private static bool NextIsHidden(IReadOnlyList<MemorySegment> segments, MemorySegment m)
+    {
+        for (int i = 0; i + 1 < segments.Count; i++)
+            if (ReferenceEquals(segments[i], m)) return segments[i + 1].Kind >= MemorySegmentKind.GpuInUse;
+        return false;
+    }
+
+    /// <summary>"GPU 1.5 GB · 12%", or null when the use is negligible.</summary>
+    internal static string? GpuText(long bytes, double percent)
+    {
+        if (bytes < 32L * 1024 * 1024 && percent < 1) return null;
+        var parts = new List<string>();
+        if (bytes >= 32L * 1024 * 1024) parts.Add(ResourceFormat.Bytes(bytes));
+        if (percent >= 1) parts.Add(ResourceFormat.Percent(percent));
+        return "GPU " + string.Join(" · ", parts);
     }
 
     // ── Groups ──────────────────────────────────────────────────────────────────
@@ -312,8 +377,14 @@ internal sealed class LiveSummaryView : Control
                 OverlayDraw.Panel(ctx, new Rect(Pad + 14, mid - 5, 12, 10), OverlayDraw.Brush(color), null, 2);
                 string label = g.Procs.Count > 1 ? $"{g.Group.Label}  ·  {g.Procs.Count}" : g.Group.Label;
                 double labelW = Math.Max(60, cpuX - 16 - (Pad + 34));
-                OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(OverlayDraw.Truncate(label, Size, labelW, FontWeight.SemiBold), Size,
-                    Palette.FgBrush, FontWeight.SemiBold), Pad + 34, mid);
+                // The group's GPU use, after its name, when there's any worth saying.
+                var gpu = GpuText(g.GpuMemory, g.GpuPercent) is { } gt ? OverlayDraw.Text(gt, SmallSize, Palette.AccentBrush) : null;
+                if (gpu is not null && labelW > gpu.Width + 80) labelW -= gpu.Width + 12;
+                else gpu = null;
+                var labelText = OverlayDraw.Text(OverlayDraw.Truncate(label, Size, labelW, FontWeight.SemiBold), Size,
+                    Palette.FgBrush, FontWeight.SemiBold);
+                OverlayDraw.TextLeftMid(ctx, labelText, Pad + 34, mid);
+                if (gpu is not null) OverlayDraw.TextLeftMid(ctx, gpu, Pad + 34 + labelText.Width + 12, mid);
 
                 var sparkRect = new Rect(cpuX, mid - 9, SparkW, 18);
                 Sparkline(ctx, sparkRect, g.CpuSeries, cpuMax, color, fill: true);
@@ -338,7 +409,7 @@ internal sealed class LiveSummaryView : Control
             foreach (var p in procs.Take(maxProcs))
             {
                 if (ctx is not null) PaintProc(ctx, p, y, procH, cpuX, memX, g,
-                    _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent);
+                    _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent, s.GpuByPid);
                 y += procH;
             }
             if (g.Procs.Count > maxProcs)
@@ -354,13 +425,15 @@ internal sealed class LiveSummaryView : Control
     }
 
     private static void PaintProc(DrawingContext ctx, BreakdownProc p, double y, double h, double cpuX, double memX,
-        LiveGroupRow group, Color color)
+        LiveGroupRow group, Color color, IReadOnlyDictionary<int, Perch.Platform.GpuProcessUsage> gpuByPid)
     {
         double mid = y + h / 2;
         double x = Pad + 34 + 14 * p.Depth;
         if (p.Depth > 0)
             ctx.DrawLine(OverlayDraw.Pen(Palette.TreeLineBrush, 1), new Point(x - 10, mid), new Point(x - 4, mid));
         string name = $"{ResourceAnalysis.ToolLabel(p.Proc)} ({p.Proc.Pid})";
+        if (gpuByPid.TryGetValue(p.Proc.Pid, out var gpu) && GpuText(gpu.CommittedBytes, gpu.UtilizationPercent) is { } gt)
+            name += "  ·  " + gt;
         OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(OverlayDraw.Truncate(name, SmallSize, Math.Max(40, cpuX - 16 - x)), SmallSize,
             Palette.FgBrush), x, mid);
         // Each process's share of its whole group (not of its parent), in the column's graph slot, so the heaviest

@@ -12,7 +12,10 @@ namespace Perch.Platform.Windows;
 /// of a kelvin, and the passive limit that says the firmware is throttling);</item>
 /// <item>NVIDIA GPUs through <c>nvml.dll</c>, loaded only if the driver installed it;</item>
 /// <item>disk temperatures through <c>IOCTL_STORAGE_QUERY_PROPERTY</c> on <c>\\.\PhysicalDriveN</c> opened with no
-/// access rights, which needs no admin.</item>
+/// access rights, which needs no admin;</item>
+/// <item>every graphics adapter's memory: DXGI for the sizes (once), the <c>GPU Adapter Memory</c> counters for the
+/// use, and on a detail read the <c>GPU Engine</c> and <c>GPU Process Memory</c> counters for utilisation and use per
+/// process (see <see cref="GpuCounters"/>).</item>
 /// </list>
 /// Every source fails soft: one that errors is skipped (and, for NVML, not retried this run).
 /// </summary>
@@ -31,7 +34,7 @@ public sealed class WindowsSensorReader : ISensorReader
     private readonly Dictionary<int, string?> _driveNames = new();
     private bool _disposed;
 
-    public SensorSnapshot Read(bool includeDisks)
+    public SensorSnapshot Read(bool includeDisks, bool includeGpuDetail = false)
     {
         lock (_gate)
         {
@@ -41,9 +44,143 @@ public sealed class WindowsSensorReader : ISensorReader
             try { ReadThermalZones(temps); } catch { }
             try { _nvml.Read(temps, gpus); } catch { }
             if (includeDisks) { try { ReadDisks(temps); } catch { } }
-            return new SensorSnapshot(DateTime.UtcNow, temps, gpus, InstalledRam());
+            IReadOnlyList<GpuMemoryAdapter> adapters = [];
+            IReadOnlyDictionary<int, GpuProcessUsage> processes = new Dictionary<int, GpuProcessUsage>();
+            try { (adapters, processes) = ReadGpuMemory(includeGpuDetail); } catch { }
+            return new SensorSnapshot(DateTime.UtcNow, temps, gpus, InstalledRam())
+            {
+                Adapters = adapters,
+                GpuProcesses = processes,
+            };
         }
     }
+
+    // ── GPU memory (DXGI + PDH) ──────────────────────────────────────────────────
+
+    private readonly record struct DxgiAdapter(string Luid, string Name, long Dedicated, long Shared);
+    private List<DxgiAdapter>? _dxgi;
+    private IntPtr _gpuQuery, _gpuDedicated, _gpuShared;
+    private IntPtr _gpuDetailQuery, _gpuEngine, _gpuProcCommitted;
+    private bool _gpuFailed, _gpuDetailFailed;
+
+    private (IReadOnlyList<GpuMemoryAdapter>, IReadOnlyDictionary<int, GpuProcessUsage>) ReadGpuMemory(bool detail)
+    {
+        _dxgi ??= EnumerateDxgi();
+        if (_dxgi.Count == 0) return ([], new Dictionary<int, GpuProcessUsage>());
+
+        var dedicatedUsed = new Dictionary<string, long>();
+        var sharedUsed = new Dictionary<string, long>();
+        if (!_gpuFailed)
+        {
+            if (_gpuQuery == IntPtr.Zero)
+            {
+                if (PdhOpenQueryW(null, IntPtr.Zero, out _gpuQuery) != 0
+                    || PdhAddEnglishCounterW(_gpuQuery, @"\GPU Adapter Memory(*)\Dedicated Usage", IntPtr.Zero, out _gpuDedicated) != 0
+                    || PdhAddEnglishCounterW(_gpuQuery, @"\GPU Adapter Memory(*)\Shared Usage", IntPtr.Zero, out _gpuShared) != 0)
+                    _gpuFailed = true;
+            }
+            if (!_gpuFailed && PdhCollectQueryData(_gpuQuery) == 0)
+            {
+                Sum(ReadArray(_gpuDedicated), dedicatedUsed);
+                Sum(ReadArray(_gpuShared), sharedUsed);
+            }
+        }
+
+        Dictionary<string, double> adapterUtil = new();
+        IReadOnlyDictionary<int, GpuProcessUsage> processes = new Dictionary<int, GpuProcessUsage>();
+        if (detail && !_gpuDetailFailed)
+        {
+            if (_gpuDetailQuery == IntPtr.Zero)
+            {
+                if (PdhOpenQueryW(null, IntPtr.Zero, out _gpuDetailQuery) != 0
+                    || PdhAddEnglishCounterW(_gpuDetailQuery, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out _gpuEngine) != 0
+                    || PdhAddEnglishCounterW(_gpuDetailQuery, @"\GPU Process Memory(*)\Total Committed", IntPtr.Zero, out _gpuProcCommitted) != 0)
+                    _gpuDetailFailed = true;
+            }
+            // Engine utilisation is a rate: the first collect only primes it, so it reads from the second detail read on.
+            if (!_gpuDetailFailed && PdhCollectQueryData(_gpuDetailQuery) == 0)
+            {
+                var (byAdapter, byProcess) = GpuCounters.Utilization(ReadArray(_gpuEngine));
+                adapterUtil = byAdapter;
+                processes = GpuCounters.Processes(ReadArray(_gpuProcCommitted), byProcess);
+            }
+        }
+
+        var adapters = _dxgi.Select(a => new GpuMemoryAdapter(a.Luid, a.Name, a.Dedicated,
+            dedicatedUsed.GetValueOrDefault(a.Luid), a.Shared, sharedUsed.GetValueOrDefault(a.Luid),
+            adapterUtil.TryGetValue(a.Luid, out var u) ? u : null)).ToList();
+        return (adapters, processes);
+    }
+
+    // Instance values summed by adapter LUID (an adapter can expose several physical-adapter instances).
+    private static void Sum(Dictionary<string, double> values, Dictionary<string, long> byLuid)
+    {
+        foreach (var (name, value) in values)
+            if (GpuCounters.Parse(name) is { Pid: null } i && double.IsFinite(value) && value > 0)
+                byLuid[i.Luid] = byLuid.GetValueOrDefault(i.Luid) + (long)value;
+    }
+
+    // Every hardware graphics adapter, from IDXGIFactory1::EnumAdapters1 + IDXGIAdapter1::GetDesc1 through the COM
+    // vtables (no D3D device is created). Sizes don't change while Windows runs, so this is read once.
+    private static List<DxgiAdapter> EnumerateDxgi()
+    {
+        var result = new List<DxgiAdapter>();
+        var iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");   // IDXGIFactory1
+        if (CreateDXGIFactory1(ref iid, out var factory) != 0 || factory == IntPtr.Zero) return result;
+        IntPtr desc = Marshal.AllocHGlobal(DescSize);
+        try
+        {
+            var enumAdapters = Slot<EnumAdapters1Fn>(factory, 12);
+            for (uint i = 0; i < 16; i++)
+            {
+                if (enumAdapters(factory, i, out var adapter) != 0 || adapter == IntPtr.Zero) break;
+                try
+                {
+                    if (Slot<GetDesc1Fn>(adapter, 10)(adapter, desc) != 0) continue;
+                    uint flags = (uint)Marshal.ReadInt32(desc, 304);
+                    if ((flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0) continue;
+                    string name = (Marshal.PtrToStringUni(desc, 128) ?? "").Split('\0')[0].Trim();
+                    long dedicated = Marshal.ReadIntPtr(desc, 272).ToInt64();
+                    long shared = Marshal.ReadIntPtr(desc, 288).ToInt64();
+                    uint low = (uint)Marshal.ReadInt32(desc, 296);
+                    int high = Marshal.ReadInt32(desc, 300);
+                    if (dedicated <= 0 && shared <= 0) continue;
+                    result.Add(new DxgiAdapter(GpuCounters.LuidKey(high, low), name.Length > 0 ? name : "GPU", dedicated, shared));
+                }
+                finally
+                {
+                    Release(adapter);
+                }
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(desc);
+            Release(factory);
+        }
+        return result;
+    }
+
+    private const int DescSize = 312;   // DXGI_ADAPTER_DESC1
+    private const uint DXGI_ADAPTER_FLAG_SOFTWARE = 2;
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int EnumAdapters1Fn(IntPtr self, uint index, out IntPtr adapter);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int GetDesc1Fn(IntPtr self, IntPtr desc);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate uint ReleaseFn(IntPtr self);
+
+    private static T Slot<T>(IntPtr comObject, int slot) where T : Delegate =>
+        Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(comObject), slot * IntPtr.Size));
+
+    private static void Release(IntPtr comObject)
+    {
+        try { if (comObject != IntPtr.Zero) Slot<ReleaseFn>(comObject, 2)(comObject); } catch { }
+    }
+
+    [DllImport("dxgi.dll")]
+    private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr factory);
 
     private long InstalledRam()
     {
@@ -173,6 +310,10 @@ public sealed class WindowsSensorReader : ISensorReader
             _disposed = true;
             if (_pdhQuery != IntPtr.Zero) PdhCloseQuery(_pdhQuery);
             _pdhQuery = IntPtr.Zero;
+            if (_gpuQuery != IntPtr.Zero) PdhCloseQuery(_gpuQuery);
+            _gpuQuery = IntPtr.Zero;
+            if (_gpuDetailQuery != IntPtr.Zero) PdhCloseQuery(_gpuDetailQuery);
+            _gpuDetailQuery = IntPtr.Zero;
             _nvml.Dispose();
         }
     }

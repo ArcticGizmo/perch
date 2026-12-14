@@ -207,7 +207,7 @@ internal sealed class ResourceMonitorWindow : Window
         {
             _sensors.Updated += OnSensors;
             if (_sensors.Latest.AtUtc != DateTime.MinValue) OnSensors(_sensors.Latest);
-            _sensors.SetDemand(SensorDemand, true);
+            _sensors.SetDemand(SensorDemand, true, gpuDetail: true);
         }
         ShowPage(Page.Summary);
     }
@@ -279,7 +279,8 @@ internal sealed class ResourceMonitorWindow : Window
         if (_liveAnalysing) { _liveAgain = true; return; }
         _liveAnalysing = true;
         var snapshot = recording.Snapshot();
-        Task.Run(() => LiveSummary.Build(ResourceAnalysis.Build(snapshot))).ContinueWith(t => Dispatcher.UIThread.Post(() =>
+        var sensors = _sensors?.Latest;   // installed RAM, the GPU's memory and its use per process
+        Task.Run(() => LiveSummary.Build(ResourceAnalysis.Build(snapshot), sensors)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             _liveAnalysing = false;
             if (IsVisible && ReferenceEquals(_liveRecording, recording) && t.IsCompletedSuccessfully && t.Result is { } summary)

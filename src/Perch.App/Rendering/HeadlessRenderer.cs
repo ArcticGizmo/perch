@@ -839,7 +839,21 @@ internal static class HeadlessRenderer
         {
             var sample = SampleResourceRecording.Build();
             sample.TrimTicksBefore(sample.Ticks[^1].AtUtc - Windows.ResourceMonitorWindow.LiveWindow);
-            var sampleSummary = LiveSummary.Build(ResourceAnalysis.Build(sample));
+            // A unified-memory machine like the dev one, scaled to the sample's 32 GB: 48 GB installed, 15 GB of it the
+            // GPU's (4 GB in use), 1 GB firmware, 1.2 GB of system RAM borrowed by the GPU, and the browser and VS Code
+            // holding GPU memory.
+            var sampleAnalysis = ResourceAnalysis.Build(sample);
+            var sampleGpu = new Dictionary<int, GpuProcessUsage>();
+            foreach (var g in LiveSummary.Build(sampleAnalysis)?.Groups ?? [])
+                if (g.Group.Label is "Chrome" or "VS Code" && g.Procs.FirstOrDefault() is { } top)
+                    sampleGpu[top.Proc.Pid] = new GpuProcessUsage(g.Group.Label == "Chrome" ? 1_400_000_000 : 300_000_000, g.Group.Label == "Chrome" ? 18 : 3);
+            var sampleSensors = SampleData.Sensors() with { InstalledRamBytes = 48L << 30 };
+            sampleSensors = sampleSensors with
+            {
+                Adapters = [new GpuMemoryAdapter("luid_0x00000000_0x00023d20", "NVIDIA RTX Spark N1X", 15L << 30, 4L << 30, 16L << 30, 1_288_490_188, 7)],
+                GpuProcesses = sampleGpu,
+            };
+            var sampleSummary = LiveSummary.Build(sampleAnalysis, sampleSensors);
             var summaryView = new LiveSummaryView { Width = 820 };
             summaryView.SetSummary(sampleSummary);
             // Open the sessions too: their processes are a tree (claude → node → …), each with its share of the whole group.
@@ -851,6 +865,7 @@ internal static class HeadlessRenderer
             RenderControl(placeholder, Path.Combine(outDir, "resource_summary_measuring_1x.png"), 96);
 
             var liveRecording = new ResourceRecording();
+            PlatformServices.SensorReader.Read(includeDisks: false, includeGpuDetail: true);   // primes the GPU engine rate
             using (var live = new ResourceRecorder(PlatformServices.ProcessTable, PlatformServices.SystemMetrics, null,
                        Environment.ProcessId, TimeSpan.FromSeconds(1)) { ManualTicks = true, KeepAllProcesses = true })
             {
@@ -863,7 +878,8 @@ internal static class HeadlessRenderer
                 }
                 live.SampleOnce();
             }
-            var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording));
+            var liveSensors = PlatformServices.SensorReader.Read(includeDisks: false, includeGpuDetail: true);
+            var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording), liveSensors);
             var liveView = new LiveSummaryView { Width = 820 };
             liveView.SetSummary(liveSummary);
             // The biggest group (flat, heaviest first) and the first small one with a tree, if any.
@@ -877,7 +893,12 @@ internal static class HeadlessRenderer
                     $"{ls.Verdict.Headline} | {ls.Verdict.Detail}",
                     $"cpu {ls.Cpu:0.0}%  ram {ResourceFormat.Bytes(ls.RamUsed)} / {ResourceFormat.Bytes(ls.RamTotal)}  commit {ResourceFormat.Bytes(ls.CommitUsed)} / {ResourceFormat.Bytes(ls.CommitLimit)}  processes {ls.ProcessCount}",
                     "memory bar: " + string.Join(" | ", ls.Memory.Select(m => $"{m.Label} {ResourceFormat.Bytes(m.Bytes)}")),
-                    .. ls.Groups.Select(g => $"  {g.Group.Label,-40} cpu {g.Cpu,6:0.0}%  mem {ResourceFormat.Bytes(g.Memory),8}  procs {g.Procs.Count}"),
+                    $"layout: {ls.Layout}",
+                    "adapters: " + string.Join(" | ", liveSensors.Adapters.Select(a =>
+                        $"{a.Name} {a.Luid} dedicated {ResourceFormat.Bytes(a.DedicatedUsedBytes)}/{ResourceFormat.Bytes(a.DedicatedBytes)} shared {ResourceFormat.Bytes(a.SharedUsedBytes)}/{ResourceFormat.Bytes(a.SharedBytes)} util {a.UtilizationPercent}")),
+                    "top GPU processes: " + string.Join(", ", liveSensors.GpuProcesses.OrderByDescending(kv => kv.Value.CommittedBytes).Take(6)
+                        .Select(kv => $"{kv.Key} {ResourceFormat.Bytes(kv.Value.CommittedBytes)} {kv.Value.UtilizationPercent:0.0}%")),
+                    .. ls.Groups.Select(g => $"  {g.Group.Label,-40} cpu {g.Cpu,6:0.0}%  mem {ResourceFormat.Bytes(g.Memory),8}  procs {g.Procs.Count}  gpu {ResourceFormat.Bytes(g.GpuMemory)} {g.GpuPercent:0.0}%"),
                 ]);
 
             var sensorSettings = new AppSettings();
@@ -885,7 +906,7 @@ internal static class HeadlessRenderer
             sensorSettings.HiddenSensors.Add(@"tz:\_TZ.TGPU");
             sensorSettings.TemperatureChipSensor = "disk:0";
             var panel = new SensorsPanel(sensorSettings) { Width = 340 };
-            for (int i = 0; i < 12; i++) panel.Update(SampleData.Sensors(socC: 74 + 6 * Math.Sin(i / 2.0)));
+            for (int i = 0; i < 12; i++) panel.Update(sampleSensors with { Temperatures = SampleData.Sensors(socC: 74 + 6 * Math.Sin(i / 2.0)).Temperatures });
             RenderControl(new Border { Background = Palette.SurfaceSunkenBrush, Child = panel, Width = 340 },
                 Path.Combine(outDir, "resource_sensors_1x.png"), 96);
         }

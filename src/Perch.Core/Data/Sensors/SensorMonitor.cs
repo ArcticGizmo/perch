@@ -15,6 +15,9 @@ internal sealed class SensorMonitor : IDisposable
     private readonly ISensorReader _reader;
     private readonly System.Threading.Timer _timer;
     private readonly HashSet<string> _demands = new(StringComparer.Ordinal);
+    // The consumers that also want GPU utilisation and use per process (the Resource monitor, not the chip).
+    private readonly HashSet<string> _detailDemands = new(StringComparer.Ordinal);
+    private volatile bool _gpuDetail;
     private readonly Lock _gate = new();
     private int _sampling;
     private int _tick;
@@ -35,13 +38,16 @@ internal sealed class SensorMonitor : IDisposable
 
     public bool IsRunning { get { lock (_gate) return _running; } }
 
-    /// <summary>Adds or removes one consumer's demand; sampling runs while any demand is held.</summary>
-    public void SetDemand(string consumer, bool wanted)
+    /// <summary>Adds or removes one consumer's demand; sampling runs while any demand is held, and reads GPU detail
+    /// while any held demand asks for it.</summary>
+    public void SetDemand(string consumer, bool wanted, bool gpuDetail = false)
     {
         lock (_gate)
         {
             if (_disposed) return;
             if (wanted) _demands.Add(consumer); else _demands.Remove(consumer);
+            if (wanted && gpuDetail) _detailDemands.Add(consumer); else _detailDemands.Remove(consumer);
+            _gpuDetail = _detailDemands.Count > 0;
             bool shouldRun = _demands.Count > 0;
             if (shouldRun && !_running)
             {
@@ -65,7 +71,7 @@ internal sealed class SensorMonitor : IDisposable
         try
         {
             bool disks = _tick++ % DiskEveryTicks == 0;
-            var snap = _reader.Read(disks);
+            var snap = _reader.Read(disks, _gpuDetail);
             if (disks)
                 _lastDisks = snap.Temperatures.Where(t => t.Source == SensorSource.Disk).ToList();
             else if (_lastDisks.Count > 0)

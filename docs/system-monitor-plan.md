@@ -1,6 +1,6 @@
 # System monitor: implementation plan
 
-Status: **in progress on branch `system-monitor`. SM1 and SM2 built (checkpoints 1 and 2).** Turns `docs/system-monitor-scope.md` into build steps. The
+Status: **in progress on branch `system-monitor`. SM1–SM3 built (checkpoints 1–3).** Turns `docs/system-monitor-scope.md` into build steps. The
 scope doc keeps the research (capability matrix, unattributed memory, WSL findings); this doc is the build order,
 the design and the checkpoints.
 
@@ -208,14 +208,35 @@ Built (checkpoint 2). As built:
 
 ### SM3 GPU and unified memory
 
-- Reader adds `GpuAdapterReading` (DXGI sizes, PDH usage, utilisation) and installed RAM.
-- `MemoryLayout` (pure): Installed = OS visible (in use + free) + GPU reserved (used + free) + firmware reserved,
-  with the UMA proxy above deciding whether dedicated memory sits in installed RAM. Discrete GPUs show their VRAM as
-  a separate bar, never inside RAM.
-- The Summary's memory bar gains the GPU bands; R9's **GPU shared** band moves out of "overhead".
-- **GPU per process:** PDH `GPU Process Memory(*)` and `GPU Engine(*)` by `pid_N`, joined into the live groups, so
-  a group can say "1.2 GB of it GPU". Added to recordings as an optional tick column (older files read as 0).
-- Overhead baseline (from R9): learn the normal level; a finding only when it grows past it.
+Built (checkpoint 3). As built:
+
+- **Reader.** DXGI (`CreateDXGIFactory1` → `EnumAdapters1` → `GetDesc1` through the COM vtables, no D3D device,
+  software adapters skipped) gives each adapter's name, LUID, dedicated and shared sizes, once. The
+  `GPU Adapter Memory(*)` dedicated/shared usage counters give its use on every read. On a **detail** read (only the
+  Resource monitor asks: `SetDemand(…, gpuDetail: true)`, so the overlay chip never pays for ~400 engine instances)
+  `GPU Engine(*)\Utilization Percentage` and `GPU Process Memory(*)\Total Committed` give utilisation per adapter and
+  GPU use per process. New snapshot fields: `Adapters`, `GpuProcesses`; NVML stays for temperature/power.
+- **Per-process GPU memory is "Total Committed", not "Dedicated Usage".** The per-process dedicated counter counts every
+  surface a process references: `dwm` claimed 10.9 GB on an adapter with 3.8 GB in use. Committed sums to 6.0 GB
+  against the adapter's 5.0 GB, close enough to add up per group. Utilisation is Task Manager's rule: each engine
+  type's instances summed, the busiest type is the figure, capped at 100%.
+- **`GpuCounters`** (Core, pure, tested): instance-name parsing (`pid_N_luid_0x…_0x…_phys_0[_eng_N_engtype_X]`), the
+  utilisation fold and the per-process join.
+- **`MemoryLayout`** (Core, pure, tested): installed − visible = hidden RAM; when hidden ≥ 90% of the adapters'
+  dedicated size the dedicated memory is a **carve-out** (unified memory), split into in use and free, and the rest
+  of hidden is firmware & hardware reserved. Otherwise the card's VRAM is its own and is reported apart.
+- **Summary memory bar** now covers installed RAM: the apps, other apps, kernel, **GPU (shared system memory)**
+  (taken out of the overhead it used to hide in), overhead, available, then a divider and **GPU memory in use**,
+  **Reserved for the GPU, free** (hatched, so a GPU slice never reads as an app with the same series colour) and
+  **Firmware & hardware reserved**. The header adds "· 128 GB installed". A discrete card gets one line under the
+  legend instead. On the dev machine: 128 GB = 94.5 Windows + 31.9 GPU (3.8 in use) + 1.6 firmware, and 584 MB of
+  shared GPU memory named out of the overhead.
+- **Rows:** a group shows "GPU 2.1 GB · 2%" after its name (its processes' committed GPU memory and summed busiest
+  engines) and each process "· GPU 461 MB" when it uses any (≥ 32 MB or ≥ 1%).
+- **Sensors column:** per adapter, "3.7 GB of 32 GB dedicated · 568 MB shared" with NVML's load, power and temperature
+  when NVML names the same device; NVML-only devices (the NPU) after.
+- **Deferred:** GPU columns in recordings (the recorder has no sensor reader; add when a recording needs it) and the
+  overhead baseline finding (it belongs with recordings, R9).
 
 **Checkpoint 3:** the memory bar shows 128 GB = OS 94.5 + GPU 31.9 + firmware 1.6 on the dev machine.
 

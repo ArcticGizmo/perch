@@ -27,7 +27,7 @@ internal sealed class SensorMonitorHost : IDisposable
     public SensorSnapshot Latest => _monitor.Latest;
 
     /// <summary>Adds or removes one consumer's demand. Call on the UI thread.</summary>
-    public void SetDemand(string consumer, bool wanted) => _monitor.SetDemand(consumer, wanted);
+    public void SetDemand(string consumer, bool wanted, bool gpuDetail = false) => _monitor.SetDemand(consumer, wanted, gpuDetail);
 
     private void OnUpdated(SensorSnapshot snapshot) => Dispatcher.UIThread.Post(() => Updated?.Invoke(snapshot));
 

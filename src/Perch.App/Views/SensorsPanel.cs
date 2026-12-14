@@ -84,26 +84,45 @@ internal sealed class SensorsPanel : StackPanel
             foreach (var r in hiddenRows) Children.Add(SensorRow(r, isHidden: true));
         }
 
-        if (_latest.Gpus.Count > 0)
+        // Each graphics adapter's memory (any vendor), with NVML's temperature, power and load beside it when NVML
+        // knows the same device by name; NVML devices with no adapter (NVIDIA's NPU) after.
+        if (_latest.Adapters.Count > 0 || _latest.Gpus.Count > 0)
         {
             Children.Add(Header("GPU"));
-            foreach (var g in _latest.Gpus)
+            var matched = new HashSet<string>();
+            foreach (var a in _latest.Adapters)
             {
-                var parts = new List<string>();
-                if (g.UtilizationPercent is { } u) parts.Add($"{ResourceFormat.Percent(u)} busy");
-                if (g.PowerWatts is { } w) parts.Add($"{w:0.0} W");
-                if (g.Celsius is { } c) parts.Add(ThermalZones.Format(c));
-                Children.Add(new StackPanel
-                {
-                    Margin = new Thickness(0, 2, 0, 4),
-                    Children =
-                    {
-                        new TextBlock { Text = g.Name, FontSize = 12.5, Foreground = Palette.FgBrush, TextTrimming = TextTrimming.CharacterEllipsis },
-                        new TextBlock { Text = string.Join("  ·  ", parts), FontSize = 11.5, Foreground = Palette.MutedBrush },
-                    },
-                });
+                var nv = _latest.Gpus.FirstOrDefault(g => string.Equals(g.Name, a.Name, StringComparison.OrdinalIgnoreCase));
+                if (nv is not null) matched.Add(nv.Id);
+                var lines = new List<string>();
+                if (a.DedicatedBytes > 0)
+                    lines.Add($"{ResourceFormat.Bytes(a.DedicatedUsedBytes)} of {ResourceFormat.Bytes(a.DedicatedBytes)} dedicated  ·  {ResourceFormat.Bytes(a.SharedUsedBytes)} shared");
+                else if (a.SharedUsedBytes > 0)
+                    lines.Add($"{ResourceFormat.Bytes(a.SharedUsedBytes)} shared system memory");
+                lines.Add(GpuStatus(nv?.UtilizationPercent ?? a.UtilizationPercent, nv?.PowerWatts, nv?.Celsius));
+                Children.Add(GpuBlock(a.Name, lines));
             }
+            foreach (var g in _latest.Gpus.Where(g => !matched.Contains(g.Id)))
+                Children.Add(GpuBlock(g.Name, [GpuStatus(g.UtilizationPercent, g.PowerWatts, g.Celsius)]));
         }
+    }
+
+    private static string GpuStatus(double? utilization, double? watts, double? celsius)
+    {
+        var parts = new List<string>();
+        if (utilization is { } u) parts.Add($"{ResourceFormat.Percent(u)} busy");
+        if (watts is { } w) parts.Add($"{w:0.0} W");
+        if (celsius is { } c) parts.Add(ThermalZones.Format(c));
+        return string.Join("  ·  ", parts);
+    }
+
+    private static Control GpuBlock(string name, IEnumerable<string> lines)
+    {
+        var block = new StackPanel { Margin = new Thickness(0, 2, 0, 6) };
+        block.Children.Add(new TextBlock { Text = name, FontSize = 12.5, Foreground = Palette.FgBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+        foreach (var line in lines.Where(l => l.Length > 0))
+            block.Children.Add(new TextBlock { Text = line, FontSize = 11.5, Foreground = Palette.MutedBrush, TextWrapping = TextWrapping.Wrap });
+        return block;
     }
 
     private Control SensorRow(TemperatureReading r, bool isHidden)
