@@ -112,13 +112,16 @@ public partial class OverlayCanvas
         float fill = (float)Math.Clamp((t.Celsius - 30) / 70, 0.08, 1);
         var tube = new Rect(cx - 2, midY - 9, 4, 11);
         var bulb = new Rect(cx - 4, midY + 1, 8, 8);
+        // Glass from theme colours (the row thermometer's white-alpha glass vanishes on a light theme).
         var colBrush = OverlayDraw.Brush(color);
-        ctx.DrawRectangle(ThermoGlassFill, null, new RoundedRect(tube, 2));
+        var glass = OverlayDraw.Brush(UsageTrackColor);
+        var outline = OverlayDraw.Pen(OverlayDraw.Brush(MutedColor, 0.55), 1);
+        ctx.DrawRectangle(glass, null, new RoundedRect(tube, 2));
         double innerH = tube.Height - 2, fillPx = fill * innerH;
         ctx.DrawRectangle(colBrush, null, new Rect(tube.X + 1, tube.Bottom - 1 - fillPx, tube.Width - 2, fillPx));
         ctx.DrawEllipse(colBrush, null, bulb.Center, bulb.Width / 2 - 1, bulb.Height / 2 - 1);
-        ctx.DrawRectangle(null, ThermoOutline, new RoundedRect(tube, 2));
-        ctx.DrawEllipse(null, ThermoOutline, bulb.Center, bulb.Width / 2, bulb.Height / 2);
+        ctx.DrawRectangle(null, outline, new RoundedRect(tube, 2));
+        ctx.DrawEllipse(null, outline, bulb.Center, bulb.Width / 2, bulb.Height / 2);
 
         // Reading over label, both left-aligned after the glyph and sized from their measured heights.
         double textX = rect.Left + 20, textW = rect.Right - 4 - textX;
