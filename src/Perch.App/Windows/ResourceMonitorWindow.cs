@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -9,13 +9,17 @@ using Perch.Avalonia.Theming;
 using Perch.Avalonia.Views;
 using Perch.Data;
 using Perch.Data.Resources;
+using Perch.Avalonia.Services;
+using Perch.Platform;
 
 namespace Perch.Avalonia.Windows;
 
 /// <summary>
-/// "Analyse resource usage" (docs/resource-diagnostics-plan.md): Start/Stop a whole-machine recording, then scrub
-/// through it. The window owns the recorder, so closing it ends a running recording (the file is kept). Opens on
-/// the newest saved recording, if there is one.
+/// "Analyse resource usage" (docs/resource-diagnostics-plan.md): opens on the live <b>Summary</b>
+/// (docs/system-monitor-plan.md SM2) — what is using the machine right now, from a file-less sampler over the last
+/// five minutes, plus every temperature sensor. <b>Recording</b> Start/Stops a whole-machine recording to scrub
+/// through; the window owns the recorder, so closing it ends a running recording (the file is kept). <b>Hooks</b>
+/// explains a recording's hook runs.
 /// </summary>
 internal sealed class ResourceMonitorWindow : Window
 {
@@ -57,7 +61,30 @@ internal sealed class ResourceMonitorWindow : Window
     private readonly Button _hooksTab;
     private ResourceAnalysis? _hooksBuiltFor;
 
-    public ResourceMonitorWindow()
+    private enum Page { Summary, Recording, Hooks }
+    private Page _page = Page.Summary;
+    private readonly Button _summaryTab;
+    private readonly Grid _summaryPage;
+
+    // The live Summary: a file-less recorder sampling every LiveInterval while the Summary page shows, its records kept
+    // in a rolling window and analysed on a worker (one build at a time; a tick that lands meanwhile waits for the next).
+    public static readonly TimeSpan LiveInterval = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan LiveWindow = TimeSpan.FromMinutes(5);
+    public const string SensorDemand = "resource-monitor";
+    private readonly LiveSummaryView _summaryView = new();
+    private readonly SensorsPanel? _sensorsPanel;
+    private readonly SensorMonitorHost? _sensors;
+    private ResourceRecorder? _liveRecorder;
+    private ResourceRecording? _liveRecording;
+    private bool _liveAnalysing, _liveAgain;
+    private int _liveTicks;
+
+    public ResourceMonitorWindow() : this(null, null, null) { }
+
+    /// <param name="sensors">The app's sensor sampler; the window holds a demand on it while open.</param>
+    /// <param name="settings">The live settings, for the sensor labels, hidden list and chip choice.</param>
+    /// <param name="sensorPrefsChanged">Saves and re-gates the overlay after a sensor edit here.</param>
+    public ResourceMonitorWindow(SensorMonitorHost? sensors, AppSettings? settings, Action? sensorPrefsChanged)
     {
         Title = "Resource monitor";
         Width = 1180;
@@ -81,9 +108,10 @@ internal sealed class ResourceMonitorWindow : Window
         });
         _recordings = ToolbarButton("Recordings ▾", ShowRecordingsMenu);
 
-        _overviewTab = ToolbarButton("Overview", () => ShowPage(hooks: false));
-        _hooksTab = ToolbarButton("Hooks", () => ShowPage(hooks: true));
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _overviewTab, _hooksTab } };
+        _summaryTab = ToolbarButton("Summary", () => ShowPage(Page.Summary));
+        _overviewTab = ToolbarButton("Recording", () => ShowPage(Page.Recording));
+        _hooksTab = ToolbarButton("Hooks", () => ShowPage(Page.Hooks));
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _summaryTab, _overviewTab, _hooksTab } };
 
         var left = new StackPanel { Orientation = Orientation.Horizontal, Children = { _startStop, _status } };
         var right = new StackPanel
@@ -121,13 +149,31 @@ internal sealed class ResourceMonitorWindow : Window
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("*,360"), Children = { breakdownScroll, findingsPanel } };
         Grid.SetColumn(findingsPanel, 1);
 
-        _overviewPage = new DockPanel { Children = { timelinePanel, body } };
+        _overviewPage = new DockPanel { Children = { timelinePanel, body }, IsVisible = false };
         _hooksScroll = new ScrollViewer { Content = _hookView, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, IsVisible = false };
+
+        // Summary: the live view on the left, the sensors on the right.
+        _sensors = sensors;
+        var summaryScroll = new ScrollViewer { Content = _summaryView, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        _summaryPage = new Grid { ColumnDefinitions = new ColumnDefinitions("*,340"), Children = { summaryScroll } };
+        if (settings is not null)
+        {
+            _sensorsPanel = new SensorsPanel(settings);
+            _sensorsPanel.PrefsChanged += () => sensorPrefsChanged?.Invoke();
+            var sensorsColumn = new Border
+            {
+                Background = Palette.SurfaceSunkenBrush, BorderBrush = Palette.BorderBrush, BorderThickness = new Thickness(1, 0, 0, 0),
+                Child = new ScrollViewer { Content = _sensorsPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+            };
+            Grid.SetColumn(sensorsColumn, 1);
+            _summaryPage.Children.Add(sensorsColumn);
+        }
+        else Grid.SetColumnSpan(summaryScroll, 2);
         _hookView.OpenFileRequested += path =>
         {
             try { PlatformServices.FileRevealer.OpenInEditor(path); } catch { }
         };
-        Content = new DockPanel { Children = { toolbarPanel, new Grid { Children = { _overviewPage, _hooksScroll } } } };
+        Content = new DockPanel { Children = { toolbarPanel, new Grid { Children = { _summaryPage, _overviewPage, _hooksScroll } } } };
         StyleTabs();
 
         _timeline.CursorMoved += tick =>
@@ -150,14 +196,94 @@ internal sealed class ResourceMonitorWindow : Window
     {
         base.OnOpened(e);
         if (ResourceRecordingStore.List().FirstOrDefault() is { } newest)
-            Load(newest.FullName);
+            Load(newest.FullName, switchPage: false);
+        if (_sensors is not null)
+        {
+            _sensors.Updated += OnSensors;
+            if (_sensors.Latest.AtUtc != DateTime.MinValue) OnSensors(_sensors.Latest);
+            _sensors.SetDemand(SensorDemand, true);
+        }
+        ShowPage(Page.Summary);
     }
 
     protected override void OnClosed(EventArgs e)
     {
         _clock.Stop();
+        StopLive();
+        if (_sensors is not null)
+        {
+            _sensors.Updated -= OnSensors;
+            _sensors.SetDemand(SensorDemand, false);
+        }
         StopRecording("closed");
         base.OnClosed(e);
+    }
+
+    private void OnSensors(SensorSnapshot snapshot)
+    {
+        if (IsVisible) _sensorsPanel?.Update(snapshot);
+    }
+
+    // ── Live summary ────────────────────────────────────────────────────────
+
+    private void StartLive()
+    {
+        if (_liveRecorder is not null) return;
+        var recording = new ResourceRecording();
+        var recorder = new ResourceRecorder(PlatformServices.ProcessTable, PlatformServices.SystemMetrics, null,
+            Environment.ProcessId, LiveInterval) { KeepAllProcesses = true };
+        recorder.SetSessions(_sessions);
+        recorder.RecordWritten += record => Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(_liveRecording, recording)) return;
+            recording.Add(record);
+            if (record is not ResourceTick tick) return;
+            recording.TrimTicksBefore(tick.AtUtc - LiveWindow);
+            // Every minute, forget the processes that have left the window (the sampler keeps every process).
+            if (++_liveTicks % 30 == 0) recording.PruneUnreferencedProcs();
+            AnalyseLive();
+        });
+        _liveRecording = recording;
+        _liveRecorder = recorder;
+        try
+        {
+            recorder.Start();
+        }
+        catch (Exception ex)
+        {
+            StopLive();
+            _summaryView.Placeholder = "Couldn't start the live view: " + ex.Message;
+            _summaryView.SetSummary(null);
+        }
+    }
+
+    private void StopLive()
+    {
+        var recorder = _liveRecorder;
+        _liveRecorder = null;
+        _liveRecording = null;
+        if (recorder is null) return;
+        recorder.Stop("closed");
+        recorder.Dispose();
+    }
+
+    private void AnalyseLive()
+    {
+        if (_liveRecording is not { } recording) return;
+        if (_liveAnalysing) { _liveAgain = true; return; }
+        _liveAnalysing = true;
+        var snapshot = recording.Snapshot();
+        Task.Run(() => LiveSummary.Build(ResourceAnalysis.Build(snapshot))).ContinueWith(t => Dispatcher.UIThread.Post(() =>
+        {
+            _liveAnalysing = false;
+            if (IsVisible && ReferenceEquals(_liveRecording, recording) && t.IsCompletedSuccessfully && t.Result is { } summary)
+                _summaryView.SetSummary(summary);
+            if (_liveAgain)
+            {
+                _liveAgain = false;
+                AnalyseLive();
+            }
+        }));
     }
 
     /// <summary>The live sessions from the latest scan, so the recorder can keep their trees and label them.</summary>
@@ -169,6 +295,7 @@ internal sealed class ResourceMonitorWindow : Window
                 (s.AttributedConfigDir ?? s.ConfigDir)?.Root))
             .ToArray();
         _recorder?.SetSessions(_sessions);
+        _liveRecorder?.SetSessions(_sessions);
     }
 
     // ── Recording ───────────────────────────────────────────────────────────
@@ -176,7 +303,11 @@ internal sealed class ResourceMonitorWindow : Window
     private void ToggleRecording()
     {
         if (_recorder is { IsRecording: true }) StopRecording("stopped");
-        else StartRecording();
+        else
+        {
+            StartRecording();
+            ShowPage(Page.Recording);
+        }
     }
 
     private void StartRecording()
@@ -246,8 +377,9 @@ internal sealed class ResourceMonitorWindow : Window
         UpdateChrome();
     }
 
-    private void Load(string path)
+    private void Load(string path, bool switchPage = true)
     {
+        if (switchPage) ShowPage(Page.Recording);
         if (_recorder is { IsRecording: true }) return;
         _status.Text = "Loading…";
         Task.Run(() =>
@@ -372,11 +504,16 @@ internal sealed class ResourceMonitorWindow : Window
     {
         bool recording = _recorder is { IsRecording: true };
         _startStop.Content = recording ? "Stop recording" : "Start recording";
-        _live.IsVisible = recording && !_follow;
+        _live.IsVisible = recording && !_follow && _page == Page.Recording;
         _recordings.IsEnabled = !recording;
 
         int samples = _analysis?.TickCount ?? 0;
-        if (recording && _recording?.Header is { } h)
+        if (!recording && _page == Page.Summary)
+        {
+            _status.Text = _liveRecorder is not null ? "Live  ·  every 2 s  ·  last 5 minutes" : "Live view paused";
+            _status.Foreground = Palette.MutedBrush;
+        }
+        else if (recording && _recording?.Header is { } h)
         {
             _status.Text = $"● Recording  ·  {ResourceFormat.Duration(DateTime.UtcNow - h.StartedUtc)}  ·  {samples} samples every 5 s";
             _status.Foreground = Palette.ErrorBrush;
@@ -477,7 +614,7 @@ internal sealed class ResourceMonitorWindow : Window
                 runs.Click += (_, e) =>
                 {
                     e.Handled = true;
-                    ShowPage(hooks: true, focusHook: hookKey);
+                    ShowPage(Page.Hooks, focusHook: hookKey);
                 };
                 adviceBody.Children.Add(runs);
             }
@@ -520,12 +657,17 @@ internal sealed class ResourceMonitorWindow : Window
         return File.Exists(local) ? local : null;
     }
 
-    private void ShowPage(bool hooks, string? focusHook = null)
+    private void ShowPage(Page page, string? focusHook = null)
     {
-        _overviewPage.IsVisible = !hooks;
-        _hooksScroll.IsVisible = hooks;
+        _page = page;
+        _summaryPage.IsVisible = page == Page.Summary;
+        _overviewPage.IsVisible = page == Page.Recording;
+        _hooksScroll.IsVisible = page == Page.Hooks;
         StyleTabs();
-        if (!hooks) return;
+        // The live sampler runs only while its page is on screen.
+        if (page == Page.Summary && IsVisible) StartLive(); else StopLive();
+        UpdateChrome();
+        if (page != Page.Hooks) return;
         RefreshHooks();
         if (focusHook is null) return;
         _hookView.FocusHook(focusHook);
@@ -538,8 +680,7 @@ internal sealed class ResourceMonitorWindow : Window
 
     private void StyleTabs()
     {
-        bool hooks = _hooksScroll.IsVisible;
-        foreach (var (tab, on) in new[] { (_overviewTab, !hooks), (_hooksTab, hooks) })
+        foreach (var (tab, on) in new[] { (_summaryTab, _page == Page.Summary), (_overviewTab, _page == Page.Recording), (_hooksTab, _page == Page.Hooks) })
         {
             tab.Background = on ? Palette.AccentBrush : Palette.ButtonBgBrush;
             tab.Foreground = on ? Palette.OnAccentBrush : Palette.FgBrush;

@@ -1,4 +1,4 @@
-using Perch.Platform;
+﻿using Perch.Platform;
 
 namespace Perch.Data.Resources;
 
@@ -46,9 +46,21 @@ public sealed class ResourceRecorder : IDisposable
     private (ulong idle, ulong kernel, ulong user)? _prevSystem;
     private ProcessorTimes? _prevProcessor;
 
-    public string FilePath { get; }
+    /// <summary>The file being written; null for a live (file-less) sampler, whose records only go to
+    /// <see cref="RecordWritten"/>.</summary>
+    public string? FilePath { get; }
+    public bool IsLive => FilePath is null;
     public int TickCount { get; private set; }
     public bool IsRecording => _writer is not null && !_stopped;
+
+    /// <summary>Keep every process in every tick instead of the top consumers plus a summed rest: the live Summary has
+    /// no file to keep small, and a group is only complete when all its processes are in it. Command lines are still
+    /// read only for the processes the normal keep-set would hold, so this opens no more processes than a
+    /// recording does.</summary>
+    public bool KeepAllProcesses { get; init; }
+
+    // Ids written without a command line (KeepAllProcesses), re-written with one if they later make the keep-set.
+    private readonly HashSet<int> _writtenBare = new();
 
     /// <summary>Start without the timer, so a test drives every tick through <see cref="SampleOnce"/>.</summary>
     internal bool ManualTicks { get; init; }
@@ -67,7 +79,9 @@ public sealed class ResourceRecorder : IDisposable
     /// <summary>Raised once, on whichever thread stopped the recording, with the reason.</summary>
     public event Action<string>? Stopped;
 
-    public ResourceRecorder(IProcessTable table, ISystemMetrics system, string filePath, int selfPid,
+    /// <param name="filePath">Where to write the recording, or null for a live sampler that writes nothing and never
+    /// stops itself (the Resource monitor's Summary page; docs/system-monitor-plan.md SM2).</param>
+    public ResourceRecorder(IProcessTable table, ISystemMetrics system, string? filePath, int selfPid,
         TimeSpan? interval = null, Func<DateTime>? utcNow = null, Func<string, string>? redact = null)
     {
         _table = table;
@@ -89,9 +103,16 @@ public sealed class ResourceRecorder : IDisposable
         lock (_gate)
         {
             if (_writer is not null || _stopped) return;
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            var stream = new FileStream(FilePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Delete);
-            _writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false));
+            if (FilePath is null)
+            {
+                _writer = new StreamWriter(Stream.Null);
+            }
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                var stream = new FileStream(FilePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Delete);
+                _writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false));
+            }
             _startedAt = _utcNow();
             var (_, totalRam) = _system.ReadMemory();
             Emit(new ResourceHeader(ResourceHeader.CurrentVersion, _startedAt, (int)_interval.TotalMilliseconds,
@@ -139,7 +160,7 @@ public sealed class ResourceRecorder : IDisposable
             try
             {
                 Sample();
-                if (_utcNow() - _startedAt >= MaxDuration)
+                if (!IsLive && _utcNow() - _startedAt >= MaxDuration)
                 {
                     StopCore("time limit");
                     autoStopped = "time limit";
@@ -251,9 +272,10 @@ public sealed class ResourceRecorder : IDisposable
         int restCount = 0;
         foreach (var l in live)
         {
-            if (keep.Contains(l.Entry.Pid))
+            bool top = keep.Contains(l.Entry.Pid);
+            if (top || KeepAllProcesses)
             {
-                EnsureWritten(l, byPid, liveByPid);
+                EnsureWritten(l, byPid, liveByPid, withCommandLine: top);
                 samples.Add(new ProcSample(l.Id, l.Cpu, l.Memory, l.Counters.Commit, l.ReadPerSec, l.WritePerSec,
                     l.Counters.WorkingSet));
             }
@@ -292,10 +314,16 @@ public sealed class ResourceRecorder : IDisposable
 
     // Writes the proc record for a kept process the first time, and for each ancestor not yet written, so the
     // analysis can always walk up to whatever launched it.
-    private void EnsureWritten(Live l, Dictionary<int, ProcessEntry> byPid, Dictionary<int, Live> liveByPid)
+    private void EnsureWritten(Live l, Dictionary<int, ProcessEntry> byPid, Dictionary<int, Live> liveByPid,
+        bool withCommandLine = true)
     {
-        if (_written.Contains(l.Id)) return;
-        WriteProc(l.Id, l.Entry, l.Counters.StartUtc, byPid);
+        if (_written.Contains(l.Id))
+        {
+            // Written bare earlier and now a top consumer: write it again, this time with its command line.
+            if (withCommandLine && _writtenBare.Remove(l.Id)) WriteProc(l.Id, l.Entry, l.Counters.StartUtc, byPid);
+            return;
+        }
+        WriteProc(l.Id, l.Entry, l.Counters.StartUtc, byPid, withCommandLine);
 
         var childStart = l.Counters.StartUtc;
         int pid = l.Entry.ParentPid;
@@ -308,17 +336,19 @@ public sealed class ResourceRecorder : IDisposable
             if (start is { } ps && childStart is { } cs && ps > cs.AddSeconds(1)) break;
             int id = liveByPid.TryGetValue(pid, out var known) ? known.Id : IdFor(pid, start);
             if (_written.Contains(id)) break;
-            WriteProc(id, parent, start, byPid);
+            WriteProc(id, parent, start, byPid, withCommandLine);
             childStart = start;
             pid = parent.ParentPid;
         }
     }
 
-    private void WriteProc(int id, ProcessEntry entry, DateTime? start, Dictionary<int, ProcessEntry> byPid)
+    private void WriteProc(int id, ProcessEntry entry, DateTime? start, Dictionary<int, ProcessEntry> byPid,
+        bool withCommandLine = true)
     {
         _written.Add(id);
+        if (!withCommandLine) _writtenBare.Add(id);
         string? cmd = null;
-        if (_table.ReadCommandLine(entry.Pid) is { Length: > 0 } raw)
+        if (withCommandLine && _table.ReadCommandLine(entry.Pid) is { Length: > 0 } raw)
         {
             try { cmd = _redact(raw); } catch { cmd = null; }
         }
@@ -365,7 +395,7 @@ public sealed class ResourceRecorder : IDisposable
 
     private void Emit(ResourceRecord record)
     {
-        _writer!.WriteLine(ResourceRecordCodec.Write(record));
+        if (!IsLive) _writer!.WriteLine(ResourceRecordCodec.Write(record));
         try { RecordWritten?.Invoke(record); } catch { }
     }
 

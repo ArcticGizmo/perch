@@ -1,0 +1,207 @@
+namespace Perch.Data.Resources;
+
+/// <summary>Which resource the verdict is about.</summary>
+public enum VerdictResource { None, Cpu, Memory }
+
+/// <summary>The Summary page's one-line answer to "what is using my machine?", and the group it names (null when
+/// nothing is working hard).</summary>
+public sealed record LiveVerdict(string Headline, string Detail, VerdictResource Resource, string? GroupKey);
+
+/// <summary>What a slice of the memory bar is.</summary>
+public enum MemorySegmentKind { Group, OtherApps, Kernel, Overhead, Free }
+
+/// <summary>One slice of the whole-memory bar.</summary>
+public sealed record MemorySegment(string Key, string Label, long Bytes, MemorySegmentKind Kind);
+
+/// <summary>One application, session or Perch, live: its CPU and memory now, the last few minutes of each, and its
+/// processes (a tree, largest first).</summary>
+public sealed record LiveGroupRow(
+    ResourceGroup Group,
+    double Cpu,
+    long Memory,
+    IReadOnlyList<double> CpuSeries,
+    IReadOnlyList<long> MemorySeries,
+    IReadOnlyList<BreakdownProc> Procs);
+
+/// <summary>
+/// The Resource monitor's live Summary (docs/system-monitor-plan.md SM2), built from an analysis of the rolling
+/// in-memory window the live sampler keeps. Pure: everything comes from the analysis, so it is tested over synthetic
+/// recordings like the findings are.
+/// </summary>
+public sealed record LiveSummary(
+    DateTime AtUtc,
+    double Cpu,
+    long RamUsed,
+    long RamTotal,
+    long CommitUsed,
+    long CommitLimit,
+    int ProcessCount,
+    IReadOnlyList<double> CpuSeries,
+    IReadOnlyList<long> RamSeries,
+    LiveVerdict Verdict,
+    IReadOnlyList<MemorySegment> Memory,
+    IReadOnlyList<LiveGroupRow> Groups)
+{
+    /// <summary>The verdict averages this many recent ticks, so a one-tick blip doesn't swap the culprit.</summary>
+    public const int VerdictTicks = 3;
+    public const double BusyCpuPercent = 50;
+    public const double BusyMemoryFraction = 0.80;
+    /// <summary>Named groups on the memory bar before the rest fold into "Other apps".</summary>
+    public const int MemoryBarGroups = 6;
+    public const int MaxRows = 12;
+
+    public static LiveSummary? Build(ResourceAnalysis analysis)
+    {
+        var recording = analysis.Recording;
+        var ticks = recording.Ticks;
+        if (ticks.Count == 0) return null;
+        var last = ticks[^1];
+        long total = recording.TotalRam;
+
+        // Per group: a series over every tick in the window.
+        var series = new Dictionary<string, (ResourceGroup g, double[] cpu, long[] mem)>();
+        for (int i = 0; i < ticks.Count; i++)
+        {
+            foreach (var s in ticks[i].Procs)
+            {
+                var g = analysis.GroupOf(s.Id);
+                if (!series.TryGetValue(g.Key, out var e))
+                    series[g.Key] = e = (g, new double[ticks.Count], new long[ticks.Count]);
+                e.cpu[i] += s.Cpu;
+                e.mem[i] += s.Memory;
+            }
+        }
+
+        // The groups alive in the newest tick, with their processes.
+        var breakdown = analysis.BreakdownAt(ticks.Count - 1, byMemory: false)
+            .Where(b => b.Group.Kind is ResourceGroupKind.Session or ResourceGroupKind.Perch or ResourceGroupKind.App)
+            .ToList();
+        int k = Math.Min(VerdictTicks, ticks.Count);
+        double AvgCpu(string key) => series.TryGetValue(key, out var e) ? e.cpu.TakeLast(k).Average() : 0;
+
+        var rows = breakdown
+            .Select(b => (b, avgCpu: AvgCpu(b.Group.Key)))
+            .OrderByDescending(x => Math.Max(x.avgCpu / 100.0, total > 0 ? (double)x.b.Memory / total : 0))
+            .ThenBy(x => x.b.Group.Label, StringComparer.OrdinalIgnoreCase)
+            .Take(MaxRows)
+            .Select(x =>
+            {
+                var e = series[x.b.Group.Key];
+                return new LiveGroupRow(x.b.Group, x.b.Cpu, x.b.Memory, e.cpu, e.mem, x.b.Procs);
+            })
+            .ToList();
+
+        double cpuNow = ticks.TakeLast(k).Average(t => t.Cpu);
+        var verdict = BuildVerdict(breakdown, AvgCpu, cpuNow, last.RamUsed, total);
+        int processes = last.Procs.Count + last.Rest.Count;
+
+        return new LiveSummary(last.AtUtc, last.Cpu, last.RamUsed, total, last.CommitUsed, last.CommitLimit, processes,
+            ticks.Select(t => t.Cpu).ToList(), ticks.Select(t => t.RamUsed).ToList(),
+            verdict, MemoryBar(breakdown, last, total), rows);
+    }
+
+    // ── Verdict ─────────────────────────────────────────────────────────────────
+
+    internal static LiveVerdict BuildVerdict(IReadOnlyList<BreakdownGroup> groups, Func<string, double> avgCpu,
+        double cpu, long ramUsed, long ramTotal)
+    {
+        double ramFraction = ramTotal > 0 ? (double)ramUsed / ramTotal : 0;
+        bool cpuBusy = cpu >= BusyCpuPercent;
+        bool memBusy = ramFraction >= BusyMemoryFraction;
+        var biggestMem = groups.OrderByDescending(g => g.Memory).FirstOrDefault();
+
+        if (!cpuBusy && !memBusy)
+        {
+            string largest = biggestMem is null ? ""
+                : $" Largest: {biggestMem.Group.Label} at {ResourceFormat.Bytes(biggestMem.Memory)}.";
+            return new LiveVerdict("Nothing is working hard",
+                $"CPU {ResourceFormat.Percent(cpu)}, {ResourceFormat.Percent(ramFraction * 100)} of memory in use.{largest}",
+                VerdictResource.None, null);
+        }
+
+        // Whichever resource is under more pressure; a tie goes to CPU.
+        bool aboutCpu = cpuBusy && (!memBusy || cpu / 100.0 >= ramFraction);
+        if (aboutCpu)
+        {
+            var top = groups.Select(g => (g, c: avgCpu(g.Group.Key))).OrderByDescending(x => x.c).FirstOrDefault();
+            if (top.g is null || top.c < 1)
+                return new LiveVerdict($"CPU at {ResourceFormat.Percent(cpu)}",
+                    "No single application stands out: the load is spread thin or in processes too short-lived to catch.",
+                    VerdictResource.Cpu, null);
+            string name = Name(top.g.Group);
+            string headline = top.c >= cpu / 2 ? $"{name} is using most of your CPU" : $"{name} is the busiest";
+            string detail = $"{ResourceFormat.Percent(top.c)} of the machine across {Count(top.g.Procs.Count)}, CPU {ResourceFormat.Percent(cpu)} overall."
+                            + TopProcess(top.g, byMemory: false);
+            return new LiveVerdict(headline, detail, VerdictResource.Cpu, top.g.Group.Key);
+        }
+
+        if (biggestMem is null)
+            return new LiveVerdict($"{ResourceFormat.Percent(ramFraction * 100)} of memory in use",
+                "No single application stands out.", VerdictResource.Memory, null);
+        string mname = Name(biggestMem.Group);
+        string mheadline = biggestMem.Memory >= ramUsed / 2 ? $"{mname} is using most of your memory" : $"{mname} is using the most memory";
+        string mdetail = $"{ResourceFormat.Bytes(biggestMem.Memory)} across {Count(biggestMem.Procs.Count)}, "
+                         + $"{ResourceFormat.Percent(ramFraction * 100)} of memory in use." + TopProcess(biggestMem, byMemory: true);
+        return new LiveVerdict(mheadline, mdetail, VerdictResource.Memory, biggestMem.Group.Key);
+    }
+
+    /// <summary>The group as the subject of a sentence: "Claude session “perch”", "Perch itself", "Chrome".</summary>
+    public static string Name(ResourceGroup g) => g.Kind switch
+    {
+        ResourceGroupKind.Session => $"Claude session “{g.Label.Replace("Session · ", "")}”",
+        ResourceGroupKind.Perch => "Perch itself",
+        _ => g.Label,
+    };
+
+    private static string Count(int processes) => processes == 1 ? "1 process" : $"{processes} processes";
+
+    // " Mostly node (jira/server.js) at 1.2 GB." when one process carries more than half of the group.
+    private static string TopProcess(BreakdownGroup g, bool byMemory)
+    {
+        if (g.Procs.Count < 2) return "";
+        var top = byMemory ? g.Procs.MaxBy(p => p.Sample.Memory) : g.Procs.MaxBy(p => p.Sample.Cpu);
+        double share = byMemory
+            ? (g.Memory > 0 ? (double)top.Sample.Memory / g.Memory : 0)
+            : (g.Cpu > 0 ? top.Sample.Cpu / g.Cpu : 0);
+        if (share < 0.5) return "";
+        string what = ResourceAnalysis.ToolLabel(top.Proc);
+        string amount = byMemory ? ResourceFormat.Bytes(top.Sample.Memory) : ResourceFormat.Percent(top.Sample.Cpu);
+        return $" Mostly {what} at {amount}.";
+    }
+
+    // ── Memory bar ──────────────────────────────────────────────────────────────
+
+    internal static IReadOnlyList<MemorySegment> MemoryBar(IReadOnlyList<BreakdownGroup> groups, ResourceTick tick, long total)
+    {
+        var segments = new List<MemorySegment>();
+        var byMemory = groups.OrderByDescending(g => g.Memory).ToList();
+        long accounted = 0;
+        foreach (var g in byMemory.Take(MemoryBarGroups))
+        {
+            if (g.Memory <= 0) continue;
+            segments.Add(new MemorySegment(g.Group.Key, g.Group.Label, g.Memory, MemorySegmentKind.Group));
+            accounted += g.Memory;
+        }
+        long others = byMemory.Skip(MemoryBarGroups).Sum(g => g.Memory) + tick.Rest.Memory;
+        if (others > 0)
+        {
+            segments.Add(new MemorySegment("others", "Other apps", others, MemorySegmentKind.OtherApps));
+            accounted += others;
+        }
+        if (tick.Kernel is { } km)
+        {
+            long kernel = km.PagedPoolResident + km.NonPagedPool + km.DriverResident + km.SystemCacheResident + km.ModifiedList;
+            if (kernel > 0)
+            {
+                segments.Add(new MemorySegment("kernel", "Windows kernel & file cache", kernel, MemorySegmentKind.Kernel));
+                accounted += kernel;
+            }
+        }
+        long overhead = Math.Max(0, tick.RamUsed - accounted);
+        if (overhead > 0)
+            segments.Add(new MemorySegment("overhead", "Shared and system overhead (estimated)", overhead, MemorySegmentKind.Overhead));
+        if (total > tick.RamUsed)
+            segments.Add(new MemorySegment("free", "Available", total - tick.RamUsed, MemorySegmentKind.Free));
+        return segments;
+    }
+}

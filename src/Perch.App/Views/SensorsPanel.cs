@@ -1,0 +1,242 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Perch.Avalonia.Rendering;
+using Perch.Avalonia.Theming;
+using Perch.Data;
+using Perch.Data.Resources;
+using Perch.Data.Sensors;
+using Perch.Platform;
+
+namespace Perch.Avalonia.Views;
+
+/// <summary>
+/// The Summary page's sensor column (docs/system-monitor-plan.md SM2): every temperature with its label, reading,
+/// heat level and last few minutes, then the GPUs NVML reports. Right-click a sensor to rename it, hide it, or put
+/// it on the overlay's chip; hidden sensors sit greyed at the bottom so they can come back. Edits go straight into
+/// <see cref="AppSettings"/> and <see cref="PrefsChanged"/> tells the App to save and re-gate the overlay.
+/// </summary>
+internal sealed class SensorsPanel : StackPanel
+{
+    public const int HistoryLength = 60;   // 5 minutes at the sensor monitor's 5 s
+
+    private readonly AppSettings _settings;
+    private readonly Dictionary<string, List<double>> _history = new();
+    private SensorSnapshot _latest = SensorSnapshot.Empty;
+    private string? _renaming;
+
+    /// <summary>Raised after a label, hidden flag or chip choice changed in <see cref="AppSettings"/>.</summary>
+    public event Action? PrefsChanged;
+
+    public SensorsPanel(AppSettings settings)
+    {
+        _settings = settings;
+        Spacing = 2;
+        Margin = new Thickness(12, 0, 12, 12);
+        Rebuild();
+    }
+
+    public void Update(SensorSnapshot snapshot)
+    {
+        _latest = snapshot;
+        foreach (var t in snapshot.Temperatures)
+        {
+            if (!_history.TryGetValue(t.Id, out var list)) _history[t.Id] = list = new List<double>(HistoryLength + 1);
+            list.Add(t.Celsius);
+            if (list.Count > HistoryLength) list.RemoveAt(0);
+        }
+        if (_renaming is null) Rebuild();
+    }
+
+    private void Rebuild()
+    {
+        Children.Clear();
+        Children.Add(Header("Temperatures"));
+        var all = ThermalZones.Visible(_latest.Temperatures);
+        if (all.Count == 0)
+        {
+            Children.Add(Note(_latest.AtUtc == DateTime.MinValue
+                ? "Reading sensors…"
+                : "This machine doesn't expose any temperature sensors Perch can read without admin."));
+        }
+        var hidden = _settings.HiddenSensors;
+        foreach (var r in all.Where(r => !hidden.Contains(r.Id))) Children.Add(SensorRow(r, isHidden: false));
+        var hiddenRows = all.Where(r => hidden.Contains(r.Id)).ToList();
+        if (hiddenRows.Count > 0)
+        {
+            Children.Add(Note($"Hidden ({hiddenRows.Count}): right-click to show"));
+            foreach (var r in hiddenRows) Children.Add(SensorRow(r, isHidden: true));
+        }
+
+        if (_latest.Gpus.Count > 0)
+        {
+            Children.Add(Header("GPU"));
+            foreach (var g in _latest.Gpus)
+            {
+                var parts = new List<string>();
+                if (g.UtilizationPercent is { } u) parts.Add($"{ResourceFormat.Percent(u)} busy");
+                if (g.PowerWatts is { } w) parts.Add($"{w:0.0} W");
+                if (g.Celsius is { } c) parts.Add(ThermalZones.Format(c));
+                Children.Add(new StackPanel
+                {
+                    Margin = new Thickness(0, 2, 0, 4),
+                    Children =
+                    {
+                        new TextBlock { Text = g.Name, FontSize = 12.5, Foreground = Palette.FgBrush, TextTrimming = TextTrimming.CharacterEllipsis },
+                        new TextBlock { Text = string.Join("  ·  ", parts), FontSize = 11.5, Foreground = Palette.MutedBrush },
+                    },
+                });
+            }
+        }
+    }
+
+    private Control SensorRow(TemperatureReading r, bool isHidden)
+    {
+        var level = ThermalZones.Level(r);
+        var color = HeatColor(level);
+        bool onChip = _settings.TemperatureChipSensor == r.Id;
+
+        Control label;
+        if (_renaming == r.Id)
+        {
+            var box = new TextBox
+            {
+                Text = ThermalZones.Label(r, _settings.SensorLabels), FontSize = 12.5, MinHeight = 24, Padding = new Thickness(4, 1),
+                PlaceholderText = ThermalZones.Label(r),
+            };
+            box.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) { e.Handled = true; CommitRename(r, box.Text); }
+                else if (e.Key == Key.Escape) { e.Handled = true; _renaming = null; Rebuild(); }
+            };
+            box.LostFocus += (_, _) => { if (_renaming == r.Id) CommitRename(r, box.Text); };
+            box.AttachedToVisualTree += (_, _) => { box.Focus(); box.SelectAll(); };
+            label = box;
+        }
+        else
+        {
+            label = new TextBlock
+            {
+                Text = ThermalZones.Label(r, _settings.SensorLabels) + (onChip ? "  ◂ chip" : ""),
+                FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = isHidden ? Palette.MutedBrush : Palette.FgBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            ToolTip.SetTip(label, $"{r.RawName}  ({r.Source})");
+        }
+
+        var spark = new SparkControl(_history.GetValueOrDefault(r.Id) ?? [], isHidden ? Palette.Muted : color) { Width = 70, Height = 18, VerticalAlignment = VerticalAlignment.Center };
+        var value = new TextBlock
+        {
+            Text = ThermalZones.Format(r.Celsius), FontSize = 12.5, FontWeight = FontWeight.SemiBold, MinWidth = 46,
+            TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Foreground = isHidden ? Palette.MutedBrush : new SolidColorBrush(level >= HeatLevel.Warm ? color : Palette.Fg),
+        };
+        var dot = new Border
+        {
+            Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(isHidden ? Palette.Muted : color),
+        };
+        ToolTip.SetTip(dot, ThermalZones.Describe(level) + (r.PassiveLimitPercent is { } p and > 0 and < 100 ? $" (held to {p:0}%)" : ""));
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Children = { dot, label, spark, value } };
+        Grid.SetColumn(label, 1);
+        Grid.SetColumn(spark, 2);
+        Grid.SetColumn(value, 3);
+        spark.Margin = new Thickness(8, 0);
+
+        var row = new Border { Child = grid, Padding = new Thickness(4, 4), CornerRadius = new CornerRadius(5), Background = Brushes.Transparent };
+        row.PointerEntered += (_, _) => row.Background = Palette.OverlayRowHoverBrush;
+        row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
+        row.DoubleTapped += (_, _) => BeginRename(r.Id);
+        row.ContextFlyout = new MenuFlyout { ItemsSource = Menu(r, isHidden, onChip) };
+        return row;
+    }
+
+    private List<Control> Menu(TemperatureReading r, bool isHidden, bool onChip)
+    {
+        var items = new List<Control>();
+        MenuItem Item(string header, Action action)
+        {
+            var m = new MenuItem { Header = header };
+            m.Click += (_, _) => action();
+            return m;
+        }
+        items.Add(Item("Rename…", () => BeginRename(r.Id)));
+        if (_settings.SensorLabels.ContainsKey(r.Id))
+            items.Add(Item("Reset name", () => { _settings.SensorLabels.Remove(r.Id); Changed(); }));
+        items.Add(new Separator());
+        if (!isHidden)
+            items.Add(Item(onChip ? "Chip shows the hottest instead" : "Show this on the overlay chip", () =>
+            {
+                _settings.TemperatureChipSensor = onChip ? null : r.Id;
+                Changed();
+            }));
+        items.Add(Item(isHidden ? "Show" : "Hide", () =>
+        {
+            _settings.HiddenSensors.Remove(r.Id);
+            if (!isHidden)
+            {
+                _settings.HiddenSensors.Add(r.Id);
+                if (_settings.TemperatureChipSensor == r.Id) _settings.TemperatureChipSensor = null;
+            }
+            Changed();
+        }));
+        return items;
+    }
+
+    private void BeginRename(string id)
+    {
+        _renaming = id;
+        Rebuild();
+    }
+
+    private void CommitRename(TemperatureReading r, string? text)
+    {
+        _renaming = null;
+        var name = text?.Trim() ?? "";
+        if (name.Length == 0 || name == ThermalZones.Label(r)) _settings.SensorLabels.Remove(r.Id);
+        else _settings.SensorLabels[r.Id] = name;
+        Changed();
+    }
+
+    private void Changed()
+    {
+        Rebuild();
+        PrefsChanged?.Invoke();
+    }
+
+    internal static Color HeatColor(HeatLevel level) => level switch
+    {
+        HeatLevel.Cool => Palette.Idle,
+        HeatLevel.Normal => Palette.Active.StatusRunning.ToColor(),
+        HeatLevel.Warm => Palette.Active.StatusWarn.ToColor(),
+        _ => Palette.Active.StatusError.ToColor(),
+    };
+
+    private static TextBlock Header(string text) => new()
+    {
+        Text = text, FontSize = 14, FontWeight = FontWeight.Bold, Foreground = Palette.TitleBrush, Margin = new Thickness(0, 14, 0, 6),
+    };
+
+    private static TextBlock Note(string text) => new()
+    {
+        Text = text, FontSize = 11.5, Foreground = Palette.MutedBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 2),
+    };
+
+    // A small fixed sparkline: the sensor's last readings, scaled to its own range so a flat 80 °C still shows movement.
+    private sealed class SparkControl(IReadOnlyList<double> values, Color color) : Control
+    {
+        private readonly double[] _values = [.. values];
+
+        public override void Render(DrawingContext ctx)
+        {
+            if (_values.Length < 2) return;
+            double lo = _values.Min() - 2, hi = _values.Max() + 2;
+            var shifted = _values.Select(v => v - lo).ToList();
+            LiveSummaryView.Sparkline(ctx, new Rect(Bounds.Size), shifted, hi - lo, color, fill: false);
+        }
+    }
+}

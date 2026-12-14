@@ -1811,6 +1811,14 @@ public partial class App : Application
         OverlaySettingsGates.Apply(_overlay.Canvas, s);
     }
 
+    // The Resource monitor's sensor column edited a label, hidden flag or chip choice in the live settings.
+    private void OnSensorPrefsChanged()
+    {
+        if (_appSettings is not { } s || _overlay is null) return;
+        s.Save();
+        OverlaySettingsGates.Apply(_overlay.Canvas, s);
+    }
+
     private void OnSensorHiddenChanged(string id, bool hidden)
     {
         if (_appSettings is not { } s || _overlay is null) return;
@@ -2506,7 +2514,8 @@ public partial class App : Application
     // "Analyse resource usage…" (overlay system strip / header). The window owns its recorder, so it only ever
     // samples between the user's Start and Stop.
     private void OpenResourceMonitor() =>
-        _resourceWindow = WindowHost.ShowOrFocus(_resourceWindow, () => new ResourceMonitorWindow(),
+        _resourceWindow = WindowHost.ShowOrFocus(_resourceWindow,
+            () => new ResourceMonitorWindow(_sensorHost, _appSettings, OnSensorPrefsChanged),
             () => _resourceWindow = null, w => w.SetSessions(_lastSessions));
 
     // ── Perch-controlled sessions (docs/session-ui-plan.md) ────────────────────────

@@ -1,6 +1,6 @@
 # System monitor: implementation plan
 
-Status: **in progress on branch `system-monitor`. SM1 built (checkpoint 1).** Turns `docs/system-monitor-scope.md` into build steps. The
+Status: **in progress on branch `system-monitor`. SM1 and SM2 built (checkpoints 1 and 2).** Turns `docs/system-monitor-scope.md` into build steps. The
 scope doc keeps the research (capability matrix, unattributed memory, WSL findings); this doc is the build order,
 the design and the checkpoints.
 
@@ -167,20 +167,38 @@ section with before/after prompts, then a review stop with the user.
 
 ### SM2 Live Summary: the landing page
 
-- New **Summary** tab, first and default: Summary | Recording (the current Overview) | Hooks.
-- A `LiveSampler` in Core reusing `IProcessTable.Snapshot()`, `ProcessFamilies` and `ResourceAnalysis`
-  attribution against an **in-memory rolling window** (last 5 minutes, no file). Machine counters every 2 s, the
-  process snapshot every 5 s (the recorder's rate, so it can't look like aggressive enumeration).
-- **Verdict line**, computed in Core (`LiveVerdict`, pure, tested): the largest group by its share of the busier
-  resource, e.g. "Chrome is using most of your memory: 9.1 GB across 31 processes" or "Nothing is working hard:
-  CPU 6%, 41% of memory in use". Names a session when a Claude session is the culprit. Ties go to CPU.
-- **Whole-memory bar** (owner-drawn, one measure-or-paint `Draw`): installed RAM split into top groups, kernel,
-  overhead (renamed "Shared and system overhead (estimated)"), free, then the SM3 GPU/firmware bands.
-- **Top groups** list (live): CPU, memory, a 5-minute sparkline each; expanding shows processes. "Record from
-  here" starts a recording seeded with the rolling window.
-- **Sensors panel:** every sensor with label, value, level, sparkline; rename and hide inline.
-- CPU (total + per core), commit, disk and network throughput as compact rows.
-- Headless render surfaces for the Summary from sample data.
+Built (checkpoint 2). As built:
+
+- **Summary** tab, first and default: Summary | Recording (the old Overview) | Hooks. Starting a recording or
+  loading one switches to Recording.
+- **No new sampler class:** `ResourceRecorder` takes a null file path for a live, file-less run (`IsLive`, never
+  auto-stops) and `KeepAllProcesses`, so every process is in every tick (a group is only complete when all of it is:
+  Chrome showed 5 of its 30 processes with the recording's top-30 keep-set). Command lines are still read only for
+  the processes the normal keep-set holds, so it opens no more processes than a recording does; a bare process that
+  later makes the top is written again with its command line.
+- **One interval, 2 s**, matching the overlay's strip (the scope's separate 2 s / 5 s split was dropped as
+  machinery). It runs only while the Summary page is on screen and the window is open.
+- **Rolling window:** the window's `ResourceRecording` keeps 5 minutes (`TrimTicksBefore`) and forgets processes
+  that left it once a minute (`PruneUnreferencedProcs`, keeping ancestors that attribution walks through). Each tick
+  is analysed on a worker, one build at a time, with the existing `ResourceAnalysis` + `ResourceContext.None`.
+- **`LiveSummary`** (Core, pure, tested): the verdict, the memory bar segments and the rows.
+  - Verdict: CPU busy at ≥ 50%, memory at ≥ 80%; the tighter one wins (tie → CPU); the culprit is the session, Perch
+    or application group with the most of it, averaged over the last 3 ticks so a blip doesn't swap it. "Most of your
+    CPU/memory" when it holds half or more, else "the busiest" / "the most memory"; the detail names its main process
+    when one holds over half the group. Quiet → "Nothing is working hard" + the largest memory user.
+  - Memory bar: the 6 largest groups, "Other apps", "Windows kernel & file cache", "Shared and system overhead
+    (estimated)", "Available"; sums to installed-and-visible RAM.
+- **View** (`LiveSummaryView`, one measure-or-paint `Draw`): verdict box, CPU / Memory / Commit cards (sparklines,
+  commit as a gauge), the memory bar with a legend, and "What's using it now": up to 12 groups with CPU and memory
+  sparklines over the window; the culprit row is washed; a click opens its processes (a tree for small groups, the
+  heaviest 12 flat for big ones). Only groups on the memory bar get a series colour (kept while they stay on it), the
+  rest draw neutral, so a colour always means "that slice of the bar".
+- **Sensors column** (`SensorsPanel`, real controls): every sensor with level dot, label, 5-minute sparkline and
+  reading; double-click or right-click → Rename (inline), Reset name, Show this on the overlay chip, Hide/Show;
+  hidden sensors listed greyed at the bottom; NVML GPUs with utilisation, power and temperature. Edits write
+  `AppSettings` and the App saves and re-gates the overlay chip. The window holds a sensor demand while open.
+- **Not built (dropped or moved):** "Record from here" seeding a recording with the window (Start recording simply
+  starts one); per-core CPU, disk and network throughput rows (no culprit value; revisit if wanted).
 
 **Checkpoint 2:** open the monitor and see the culprit named without recording.
 

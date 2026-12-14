@@ -828,6 +828,56 @@ internal static class HeadlessRenderer
                 RenderControl(realBreakdown, Path.Combine(outDir, "resource_real_breakdown_1x.png"), 96);
             }
         }
+        // The live Summary (system-monitor-plan SM2): from the sample recording's last five minutes, then from this
+        // machine's real processes through the file-less live sampler, plus the sensor column under real readings.
+        {
+            var sample = SampleResourceRecording.Build();
+            sample.TrimTicksBefore(sample.Ticks[^1].AtUtc - Windows.ResourceMonitorWindow.LiveWindow);
+            var sampleSummary = LiveSummary.Build(ResourceAnalysis.Build(sample));
+            var summaryView = new LiveSummaryView { Width = 820 };
+            summaryView.SetSummary(sampleSummary);
+            RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1x.png"), 96);
+            RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1.5x.png"), 144);
+            var placeholder = new LiveSummaryView { Width = 820 };
+            RenderControl(placeholder, Path.Combine(outDir, "resource_summary_measuring_1x.png"), 96);
+
+            var liveRecording = new ResourceRecording();
+            using (var live = new ResourceRecorder(PlatformServices.ProcessTable, PlatformServices.SystemMetrics, null,
+                       Environment.ProcessId, TimeSpan.FromSeconds(1)) { ManualTicks = true, KeepAllProcesses = true })
+            {
+                live.RecordWritten += liveRecording.Add;
+                live.Start();
+                for (int i = 0; i < 3; i++)
+                {
+                    live.SampleOnce();
+                    Thread.Sleep(1000);
+                }
+                live.SampleOnce();
+            }
+            var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording));
+            var liveView = new LiveSummaryView { Width = 820 };
+            liveView.SetSummary(liveSummary);
+            if (liveSummary?.Groups.FirstOrDefault() is { } firstGroup) liveView.Expand(firstGroup.Group.Key);
+            RenderControl(liveView, Path.Combine(outDir, "resource_summary_live_1x.png"), 96);
+            if (liveSummary is { } ls)
+                File.WriteAllLines(Path.Combine(outDir, "resource_summary_live.txt"),
+                [
+                    $"{ls.Verdict.Headline} | {ls.Verdict.Detail}",
+                    $"cpu {ls.Cpu:0.0}%  ram {ResourceFormat.Bytes(ls.RamUsed)} / {ResourceFormat.Bytes(ls.RamTotal)}  commit {ResourceFormat.Bytes(ls.CommitUsed)} / {ResourceFormat.Bytes(ls.CommitLimit)}  processes {ls.ProcessCount}",
+                    "memory bar: " + string.Join(" | ", ls.Memory.Select(m => $"{m.Label} {ResourceFormat.Bytes(m.Bytes)}")),
+                    .. ls.Groups.Select(g => $"  {g.Group.Label,-40} cpu {g.Cpu,6:0.0}%  mem {ResourceFormat.Bytes(g.Memory),8}  procs {g.Procs.Count}"),
+                ]);
+
+            var sensorSettings = new AppSettings();
+            sensorSettings.SensorLabels[@"tz:\_TZ.TS1P"] = "Big cores";
+            sensorSettings.HiddenSensors.Add(@"tz:\_TZ.TGPU");
+            sensorSettings.TemperatureChipSensor = "disk:0";
+            var panel = new SensorsPanel(sensorSettings) { Width = 340 };
+            for (int i = 0; i < 12; i++) panel.Update(SampleData.Sensors(socC: 74 + 6 * Math.Sin(i / 2.0)));
+            RenderControl(new Border { Background = Palette.SurfaceSunkenBrush, Child = panel, Width = 340 },
+                Path.Combine(outDir, "resource_sensors_1x.png"), 96);
+        }
+
         // The process table's native reads, against this process only: proves the interop layouts on this head.
         var table = PlatformServices.ProcessTable;
         var self = table.Read(Environment.ProcessId);

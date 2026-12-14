@@ -32,3 +32,25 @@ live:** the chip on the real overlay, its hover, click and menu.
 Not testable on the dev machine: a discrete or non-NVIDIA GPU (expect no GPU sensor beyond any `TGPU`-style zone), an
 x64 laptop's zone names (expect raw names such as `TZ00`, `CPUZ` → "CPU"), and a machine with no thermal zones at
 all (expect no chip and full-width bars).
+
+## SM2: the live Summary
+
+Verified so far: unit tests (`LiveSummaryTests`: verdict rules, memory bar arithmetic, rows, rolling window, the
+file-less keep-everything sampler), and the headless render: `resource_summary_*.png` from the sample recording,
+`resource_summary_live_1x.png` + `resource_summary_live.txt` from this machine's real processes (four 1 s ticks),
+and `resource_sensors_1x.png`. **Not yet run live:** the window itself, the 2 s refresh, clicks and the sensor edits.
+
+| # | Do this | Before (main) | After (branch) |
+|---|---|---|---|
+| 1 | Click the overlay's temperature chip (or right-click the strip → Analyse resource usage…) | Opens on the last recording's timeline | Opens on **Summary**; "Measuring…" for ~2 s, then the verdict, cards, memory bar and the application list; status "Live · every 2 s · last 5 minutes" |
+| 2 | Watch for 30 s | n/a | CPU card and row sparklines grow every 2 s; numbers roughly match Task Manager (Processes tab grouped by app) |
+| 3 | Run a CPU hog: `powershell -c '$e=(Get-Date).AddSeconds(60); while((Get-Date) -lt $e){}'` (twice in parallel on a many-core machine) | n/a | Within ~6 s the verdict turns amber if total CPU passes 50%: "… is the busiest" / "using most of your CPU", naming Windows Terminal / PowerShell's group; its row is washed |
+| 4 | In a Claude session, ask: `Run "dotnet build perch.slnx --no-incremental" and tell me how long it took.` (bills a short session) | n/a | During the build the verdict names `Claude session “<name>”` with "Mostly dotnet …" (or MSBuild/VBCSCompiler) |
+| 5 | Click a row; click a big one (Windows, Chrome) | n/a | Small groups open as a process tree; big ones list their 12 heaviest processes then "+N more"; click again closes |
+| 6 | Look at the memory bar legend | n/a | Six named groups, Other apps, Windows kernel & file cache, Shared and system overhead (estimated), Available; the sizes add up to the "of N GB" figure |
+| 7 | Sensors column: double-click a sensor, type a name, Enter | n/a | Renamed here and on the overlay chip's tooltip; survives a restart. Right-click → Reset name restores it |
+| 8 | Right-click a sensor → Hide; then right-click it under "Hidden" → Show | n/a | Moves to the greyed Hidden list and leaves the overlay chip/tooltip; comes back |
+| 9 | Right-click a sensor → Show this on the overlay chip | n/a | The overlay chip switches to it; the row reads "◂ chip" |
+| 10 | Switch to Recording, then Hooks, then back | n/a | Recording shows the last saved recording as before; the live sampler stops off Summary (Process Monitor: `perch` stops enumerating) and restarts on return with a fresh 5-minute window |
+| 11 | Start recording from the Summary | n/a | Switches to Recording and records as before |
+| 12 | Close the window with Summary showing | n/a | Sampling stops; the overlay chip keeps updating (its own demand) |

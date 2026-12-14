@@ -1,0 +1,416 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using Perch.Avalonia.Rendering;
+using Perch.Avalonia.Theming;
+using Perch.Data.Resources;
+
+namespace Perch.Avalonia.Views;
+
+/// <summary>
+/// The Resource monitor's live Summary (docs/system-monitor-plan.md SM2), owner-drawn through one measure-or-paint
+/// <see cref="Draw"/>: the verdict ("Chrome is using most of your memory"), CPU / memory / commit cards with the last
+/// few minutes, the whole-memory bar, and the applications using the machine now, each with sparklines and its
+/// processes on click.
+/// </summary>
+internal sealed class LiveSummaryView : Control
+{
+    private const double Pad = 18, Size = 12.5, SmallSize = 11, Gap = 12;
+    private const double SparkW = 96, CpuValueW = 52, MemValueW = 72;
+
+    private LiveSummary? _summary;
+    private readonly HashSet<string> _expanded = new();
+    private readonly List<(Rect hit, string key)> _rowHits = new();
+    private Point? _hover;
+
+    // Only the groups named on the memory bar get a series colour, so a colour always means "that slice of the bar";
+    // the rest draw neutral. A group keeps its colour while it stays on the bar, so a re-ranking doesn't repaint
+    // Chrome in Docker's colour; a newcomer takes the lowest colour no current bar group holds.
+    private readonly Dictionary<string, int> _colorIndex = new();
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+
+    /// <summary>Shown above the verdict before the first sample, and when the sampler couldn't start.</summary>
+    public string? Placeholder { get; set; } = "Measuring… the first reading lands in a couple of seconds.";
+
+    public void SetSummary(LiveSummary? summary)
+    {
+        _summary = summary;
+        if (summary is not null)
+        {
+            var onBar = summary.Memory.Where(m => m.Kind == MemorySegmentKind.Group).Select(m => m.Key).ToHashSet();
+            foreach (var gone in _colorIndex.Keys.Where(k => !onBar.Contains(k)).ToList()) _colorIndex.Remove(gone);
+            foreach (var key in onBar)
+            {
+                if (_colorIndex.ContainsKey(key)) continue;
+                int free = 0;
+                while (_colorIndex.ContainsValue(free)) free++;
+                _colorIndex[key] = free;
+            }
+        }
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    private Color GroupColor(string key) =>
+        _colorIndex.TryGetValue(key, out var i) ? Palette.SeriesColor(i) : Palette.Muted;
+
+    /// <summary>Opens a group's process list (the render harness uses it to check the expanded rows).</summary>
+    internal void Expand(string groupKey)
+    {
+        _expanded.Add(groupKey);
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    private static Color SegmentColor(MemorySegment s, Func<string, Color> group) => s.Kind switch
+    {
+        MemorySegmentKind.Group => group(s.Key),
+        MemorySegmentKind.OtherApps => Palette.Active.TeamGray.ToColor(),
+        MemorySegmentKind.Kernel => Palette.Idle,
+        MemorySegmentKind.Overhead => Palette.Muted,
+        _ => Palette.Active.Track.ToColor(),
+    };
+
+    protected override global::Avalonia.Size MeasureOverride(global::Avalonia.Size availableSize)
+    {
+        double w = double.IsFinite(availableSize.Width) && availableSize.Width > 0 ? availableSize.Width : 760;
+        return new global::Avalonia.Size(w, Draw(null, w));
+    }
+
+    public override void Render(DrawingContext ctx)
+    {
+        ctx.FillRectangle(Palette.FormBgBrush, new Rect(Bounds.Size));
+        Draw(ctx, Bounds.Width);
+    }
+
+    private double Draw(DrawingContext? ctx, double width)
+    {
+        if (ctx is not null) _rowHits.Clear();
+        double y = Pad;
+        double inner = Math.Max(200, width - Pad * 2);
+
+        if (_summary is not { } s)
+        {
+            var intro = Wrapped(Placeholder ?? "", 13, Palette.MutedBrush, inner);
+            ctx?.DrawText(intro, new Point(Pad, y));
+            return y + intro.Height + Pad;
+        }
+
+        y = DrawVerdict(ctx, s, y, inner);
+        y += Gap + 4;
+        y = DrawCards(ctx, s, y, inner);
+        y += Gap + 6;
+        y = DrawMemoryBar(ctx, s, y, inner);
+        y += Gap + 8;
+        y = DrawGroups(ctx, s, y, width);
+        return y + Pad;
+    }
+
+    // ── Verdict ─────────────────────────────────────────────────────────────────
+
+    private double DrawVerdict(DrawingContext? ctx, LiveSummary s, double y, double inner)
+    {
+        var v = s.Verdict;
+        var color = v.Resource == VerdictResource.None ? Palette.Active.StatusRunning.ToColor() : Palette.Active.StatusWarn.ToColor();
+        var headline = OverlayDraw.Text(v.Headline, 18, Palette.TitleBrush, FontWeight.Bold);
+        var detail = Wrapped(v.Detail, 13, Palette.FgBrush, inner - 28);
+        double h = 12 + headline.Height + 4 + detail.Height + 12;
+        if (ctx is not null)
+        {
+            var box = new Rect(Pad, y, inner, h);
+            OverlayDraw.Panel(ctx, box, OverlayDraw.Brush(color, 0.08), OverlayDraw.Pen(OverlayDraw.Brush(color, 0.35), 1), 8);
+            OverlayDraw.Panel(ctx, new Rect(Pad, y, 4, h), OverlayDraw.Brush(color), null, 2);
+            ctx.DrawText(headline, new Point(Pad + 16, y + 12));
+            ctx.DrawText(detail, new Point(Pad + 16, y + 12 + headline.Height + 4));
+        }
+        return y + h;
+    }
+
+    // ── Cards ───────────────────────────────────────────────────────────────────
+
+    private double DrawCards(DrawingContext? ctx, LiveSummary s, double y, double inner)
+    {
+        double ramPct = s.RamTotal > 0 ? 100.0 * s.RamUsed / s.RamTotal : 0;
+        double commitPct = s.CommitLimit > 0 ? 100.0 * s.CommitUsed / s.CommitLimit : 0;
+        var cards = new (string title, string value, string sub, IReadOnlyList<double>? series, double max, Color color)[]
+        {
+            ("CPU", ResourceFormat.Percent(s.Cpu), $"{s.ProcessCount} processes", s.CpuSeries, 100, LoadColor(s.Cpu)),
+            ("Memory", ResourceFormat.Bytes(s.RamUsed), s.RamTotal > 0 ? $"of {ResourceFormat.Bytes(s.RamTotal)} ({ResourceFormat.Percent(ramPct)})" : "",
+                s.RamSeries.Select(r => (double)r).ToList(), Math.Max(1, s.RamTotal), LoadColor(ramPct)),
+            ("Commit", ResourceFormat.Bytes(s.CommitUsed), s.CommitLimit > 0 ? $"of {ResourceFormat.Bytes(s.CommitLimit)} limit" : "",
+                null, 0, LoadColor(commitPct)),
+        };
+        double cardW = (inner - Gap * (cards.Length - 1)) / cards.Length;
+        var titleProbe = OverlayDraw.Text("Ag", SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
+        var valueProbe = OverlayDraw.Text("Ag", 20, Palette.TitleBrush, FontWeight.Bold);
+        var subProbe = OverlayDraw.Text("Ag", SmallSize, Palette.MutedBrush);
+        const double sparkH = 26;
+        double h = 10 + titleProbe.Height + 2 + valueProbe.Height + subProbe.Height + 6 + sparkH + 10;
+        if (ctx is null) return y + h;
+
+        for (int i = 0; i < cards.Length; i++)
+        {
+            var (title, value, sub, series, max, color) = cards[i];
+            double x = Pad + i * (cardW + Gap);
+            OverlayDraw.Panel(ctx, new Rect(x, y, cardW, h), Palette.SurfaceSunkenBrush, OverlayDraw.Pen(Palette.BorderBrush, 1), 8);
+            double cy = y + 10;
+            ctx.DrawText(OverlayDraw.Text(title.ToUpperInvariant(), SmallSize, Palette.MutedBrush, FontWeight.SemiBold), new Point(x + 12, cy));
+            cy += titleProbe.Height + 2;
+            ctx.DrawText(OverlayDraw.Text(value, 20, OverlayDraw.Brush(color), FontWeight.Bold), new Point(x + 12, cy));
+            cy += valueProbe.Height;
+            ctx.DrawText(OverlayDraw.Text(OverlayDraw.Truncate(sub, SmallSize, cardW - 24), SmallSize, Palette.MutedBrush), new Point(x + 12, cy));
+            cy += subProbe.Height + 6;
+            var area = new Rect(x + 12, cy, cardW - 24, sparkH);
+            if (series is { Count: > 1 })
+                Sparkline(ctx, area, series, max, color, fill: true);
+            else if (s.CommitLimit > 0)
+            {
+                // Commit has no history in the window worth charting; a gauge says how close to the limit it is.
+                var track = new Rect(area.X, area.Y + area.Height / 2 - 4, area.Width, 8);
+                OverlayDraw.Pill(ctx, Palette.TrackBrush, track);
+                OverlayDraw.Pill(ctx, OverlayDraw.Brush(color), track.WithWidth(Math.Max(8, area.Width * Math.Clamp(commitPct / 100, 0, 1))));
+            }
+        }
+        return y + h;
+    }
+
+    private static Color LoadColor(double percent) =>
+        percent >= 90 ? Palette.Active.StatusError.ToColor()
+        : percent >= 75 ? Palette.Active.StatusWarn.ToColor()
+        : Palette.Active.StatusRunning.ToColor();
+
+    // ── Memory bar ──────────────────────────────────────────────────────────────
+
+    private double DrawMemoryBar(DrawingContext? ctx, LiveSummary s, double y, double inner)
+    {
+        var caption = OverlayDraw.Text("Where your memory is", 14, Palette.TitleBrush, FontWeight.Bold);
+        long total = Math.Max(1, s.Memory.Sum(m => m.Bytes));
+        var right = OverlayDraw.Text($"{ResourceFormat.Bytes(s.RamUsed)} in use of {ResourceFormat.Bytes(s.RamTotal)}", Size, Palette.MutedBrush);
+        if (ctx is not null)
+        {
+            ctx.DrawText(caption, new Point(Pad, y));
+            ctx.DrawText(right, new Point(Pad + inner - right.Width, y + (caption.Height - right.Height) / 2));
+        }
+        y += caption.Height + 8;
+
+        const double barH = 22;
+        if (ctx is not null)
+        {
+            var bar = new Rect(Pad, y, inner, barH);
+            using (ctx.PushClip(new RoundedRect(bar, 6)))
+            {
+                ctx.FillRectangle(Palette.TrackBrush, bar);
+                double x = Pad;
+                foreach (var m in s.Memory)
+                {
+                    double w = inner * m.Bytes / total;
+                    if (m.Kind != MemorySegmentKind.Free)
+                    {
+                        ctx.FillRectangle(OverlayDraw.Brush(SegmentColor(m, GroupColor), m.Kind == MemorySegmentKind.Overhead ? 0.45 : 0.9),
+                            new Rect(x, y, Math.Max(0, w), barH));
+                        if (w > 2) ctx.FillRectangle(Palette.FormBgBrush, new Rect(x + w - 1, y, 1, barH));
+                    }
+                    x += w;
+                }
+            }
+        }
+        y += barH + 10;
+
+        // Legend: swatch, label, size; flowing onto as many lines as it needs.
+        var probe = OverlayDraw.Text("Ag", SmallSize, Palette.FgBrush);
+        double lineH = probe.Height + 6, lx = Pad;
+        foreach (var m in s.Memory)
+        {
+            string text = $"{m.Label}  {ResourceFormat.Bytes(m.Bytes)}";
+            var ft = OverlayDraw.Text(text, SmallSize, m.Kind == MemorySegmentKind.Free ? Palette.MutedBrush : Palette.FgBrush);
+            double w = 14 + ft.Width + 18;
+            if (lx > Pad && lx + w > Pad + inner) { lx = Pad; y += lineH; }
+            if (ctx is not null)
+            {
+                double mid = y + lineH / 2;
+                var swatch = new Rect(lx, mid - 5, 10, 10);
+                if (m.Kind == MemorySegmentKind.Free)
+                    OverlayDraw.Panel(ctx, swatch, Palette.TrackBrush, OverlayDraw.Pen(Palette.BorderBrush, 1), 2);
+                else
+                    OverlayDraw.Panel(ctx, swatch, OverlayDraw.Brush(SegmentColor(m, GroupColor), m.Kind == MemorySegmentKind.Overhead ? 0.45 : 0.9), null, 2);
+                OverlayDraw.TextLeftMid(ctx, ft, lx + 14, mid);
+            }
+            lx += w;
+        }
+        return y + lineH;
+    }
+
+    // ── Groups ──────────────────────────────────────────────────────────────────
+
+    private double DrawGroups(DrawingContext? ctx, LiveSummary s, double y, double width)
+    {
+        var caption = OverlayDraw.Text("What's using it now", 14, Palette.TitleBrush, FontWeight.Bold);
+        double memX = width - Pad - MemValueW - 8 - SparkW;
+        double cpuX = memX - 20 - CpuValueW - 8 - SparkW;
+        if (ctx is not null)
+        {
+            ctx.DrawText(caption, new Point(Pad, y));
+            var cpuCap = OverlayDraw.Text("CPU", SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
+            var memCap = OverlayDraw.Text("MEMORY", SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
+            double capY = y + caption.Height - cpuCap.Height;
+            ctx.DrawText(cpuCap, new Point(cpuX, capY));
+            ctx.DrawText(memCap, new Point(memX, capY));
+        }
+        y += caption.Height + 8;
+
+        if (s.Groups.Count == 0)
+        {
+            var none = OverlayDraw.Text("No applications sampled yet.", Size, Palette.MutedBrush);
+            ctx?.DrawText(none, new Point(Pad, y));
+            return y + none.Height;
+        }
+
+        double rowH = OverlayDraw.Text("Ag", Size, Palette.FgBrush).Height + 14;
+        double procH = OverlayDraw.Text("Ag", SmallSize, Palette.FgBrush).Height + 6;
+        double cpuMax = Math.Max(25, s.Groups.Max(g => g.CpuSeries.Count > 0 ? g.CpuSeries.Max() : 0));
+        long memMax = Math.Max(1, s.Groups.Max(g => g.MemorySeries.Count > 0 ? g.MemorySeries.Max() : 0));
+
+        foreach (var g in s.Groups)
+        {
+            var row = new Rect(0, y, width, rowH);
+            bool open = _expanded.Contains(g.Group.Key);
+            if (ctx is not null)
+            {
+                bool culprit = g.Group.Key == s.Verdict.GroupKey;
+                if (culprit) ctx.FillRectangle(OverlayDraw.Brush(Palette.Accent, 0.10), row);
+                else if (_hover is { } h && row.Contains(h)) ctx.FillRectangle(Palette.OverlayRowHoverBrush, row);
+                ctx.FillRectangle(Palette.SeparatorBrush, new Rect(Pad, y + rowH - 1, width - Pad * 2, 1));
+
+                double mid = y + rowH / 2;
+                var color = GroupColor(g.Group.Key);
+                OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(open ? "▾" : "▸", Size, Palette.MutedBrush), Pad, mid);
+                OverlayDraw.Panel(ctx, new Rect(Pad + 14, mid - 5, 12, 10), OverlayDraw.Brush(color), null, 2);
+                string label = g.Procs.Count > 1 ? $"{g.Group.Label}  ·  {g.Procs.Count}" : g.Group.Label;
+                double labelW = Math.Max(60, cpuX - 16 - (Pad + 34));
+                OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(OverlayDraw.Truncate(label, Size, labelW, FontWeight.SemiBold), Size,
+                    Palette.FgBrush, FontWeight.SemiBold), Pad + 34, mid);
+
+                var sparkRect = new Rect(cpuX, mid - 9, SparkW, 18);
+                Sparkline(ctx, sparkRect, g.CpuSeries, cpuMax, color, fill: true);
+                var cpu = OverlayDraw.Text(ResourceFormat.Percent(g.Cpu), Size, Palette.FgBrush);
+                OverlayDraw.TextLeftMid(ctx, cpu, cpuX + SparkW + 8 + CpuValueW - cpu.Width, mid);
+
+                var memRect = new Rect(memX, mid - 9, SparkW, 18);
+                Sparkline(ctx, memRect, g.MemorySeries.Select(m => (double)m).ToList(), memMax, color, fill: true);
+                var mem = OverlayDraw.Text(ResourceFormat.Bytes(g.Memory), Size, Palette.FgBrush);
+                OverlayDraw.TextLeftMid(ctx, mem, memX + SparkW + 8 + MemValueW - mem.Width, mid);
+                _rowHits.Add((row, g.Group.Key));
+            }
+            y += rowH;
+            if (!open) continue;
+
+            // A small group reads best as its tree; a big one (Windows, Chrome) as its heaviest processes first.
+            const int maxProcs = 12;
+            IEnumerable<BreakdownProc> procs = g.Procs.Count <= maxProcs
+                ? g.Procs
+                : g.Procs.OrderByDescending(p => p.Sample.Cpu / 100.0 + (s.RamTotal > 0 ? (double)p.Sample.Memory / s.RamTotal : 0))
+                    .Select(p => p with { Depth = 0 });
+            foreach (var p in procs.Take(maxProcs))
+            {
+                if (ctx is not null) PaintProc(ctx, p, y, procH, cpuX, memX);
+                y += procH;
+            }
+            if (g.Procs.Count > maxProcs)
+            {
+                if (ctx is not null)
+                    OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text($"+{g.Procs.Count - maxProcs} more", SmallSize, Palette.MutedBrush),
+                        Pad + 34, y + procH / 2);
+                y += procH;
+            }
+            y += 4;
+        }
+        return y;
+    }
+
+    private static void PaintProc(DrawingContext ctx, BreakdownProc p, double y, double h, double cpuX, double memX)
+    {
+        double mid = y + h / 2;
+        double x = Pad + 34 + 14 * p.Depth;
+        if (p.Depth > 0)
+            ctx.DrawLine(OverlayDraw.Pen(Palette.TreeLineBrush, 1), new Point(x - 10, mid), new Point(x - 4, mid));
+        string name = $"{ResourceAnalysis.ToolLabel(p.Proc)} ({p.Proc.Pid})";
+        OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(OverlayDraw.Truncate(name, SmallSize, Math.Max(40, cpuX - 16 - x)), SmallSize,
+            Palette.FgBrush), x, mid);
+        var cpu = OverlayDraw.Text(ResourceFormat.Percent(p.Sample.Cpu), SmallSize, Palette.MutedBrush);
+        OverlayDraw.TextLeftMid(ctx, cpu, cpuX + SparkW + 8 + CpuValueW - cpu.Width, mid);
+        var mem = OverlayDraw.Text(ResourceFormat.Bytes(p.Sample.Memory), SmallSize, Palette.MutedBrush);
+        OverlayDraw.TextLeftMid(ctx, mem, memX + SparkW + 8 + MemValueW - mem.Width, mid);
+    }
+
+    // ── Drawing helpers ─────────────────────────────────────────────────────────
+
+    /// <summary>A sparkline over <paramref name="r"/>, 0 at the bottom and <paramref name="max"/> at the top, the
+    /// newest value at the right edge. Shared with the sensors panel.</summary>
+    internal static void Sparkline(DrawingContext ctx, Rect r, IReadOnlyList<double> values, double max, Color color, bool fill)
+    {
+        if (values.Count < 2 || r.Width <= 0 || max <= 0) return;
+        double step = r.Width / (values.Count - 1);
+        Point At(int i) => new(r.X + i * step, r.Bottom - Math.Clamp(values[i] / max, 0, 1) * r.Height);
+        var line = new StreamGeometry();
+        using (var g = line.Open())
+        {
+            g.BeginFigure(At(0), false);
+            for (int i = 1; i < values.Count; i++) g.LineTo(At(i));
+            g.EndFigure(false);
+        }
+        if (fill)
+        {
+            var area = new StreamGeometry();
+            using (var g = area.Open())
+            {
+                g.BeginFigure(new Point(r.X, r.Bottom), true);
+                for (int i = 0; i < values.Count; i++) g.LineTo(At(i));
+                g.LineTo(new Point(r.Right, r.Bottom));
+                g.EndFigure(true);
+            }
+            ctx.DrawGeometry(OverlayDraw.Brush(color, 0.18), null, area);
+        }
+        ctx.DrawGeometry(null, OverlayDraw.Pen(OverlayDraw.Brush(color), 1.4, lineJoin: PenLineJoin.Round), line);
+    }
+
+    private static FormattedText Wrapped(string text, double size, IBrush brush, double width)
+    {
+        var ft = OverlayDraw.NewText(text, size, brush);
+        ft.MaxTextWidth = Math.Max(100, width);
+        return ft;
+    }
+
+    // ── Input ───────────────────────────────────────────────────────────────────
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        _hover = e.GetPosition(this);
+        Cursor = _rowHits.Any(h => h.hit.Contains(_hover.Value)) ? HandCursor : Cursor.Default;
+        InvalidateVisual();
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        _hover = null;
+        InvalidateVisual();
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var point = e.GetCurrentPoint(this);
+        if (!point.Properties.IsLeftButtonPressed) return;
+        foreach (var (hit, key) in _rowHits)
+        {
+            if (!hit.Contains(point.Position)) continue;
+            if (!_expanded.Remove(key)) _expanded.Add(key);
+            InvalidateMeasure();
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+    }
+}
