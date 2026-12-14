@@ -1,6 +1,6 @@
 # System monitor: implementation plan
 
-Status: **in progress on branch `system-monitor`. SM1–SM3 built (checkpoints 1–3).** Turns `docs/system-monitor-scope.md` into build steps. The
+Status: **in progress on branch `system-monitor`. SM1–SM4 built (checkpoints 1–4).** Turns `docs/system-monitor-scope.md` into build steps. The
 scope doc keeps the research (capability matrix, unattributed memory, WSL findings); this doc is the build order,
 the design and the checkpoints.
 
@@ -242,20 +242,25 @@ Built (checkpoint 3). As built:
 
 ### SM4 Whimsy
 
-All three behind `playful: true` toggles, default on, silenced by Quiet mode.
+Built (checkpoint 4). Three `playful: true` toggles on the Whimsy surface, default on, silenced by Quiet mode
+(`QuietModeTests` lists them). The logic is `HeatWhimsy` (Core, pure, tested); phrase choices key on the reading
+rounded to 5°, so the wording doesn't reshuffle every tick.
 
-- **Perch weather report.** `WeatherReport.Forecast(snapshot, metrics)` → one line, deterministic per reading
-  bucket so it doesn't reshuffle every tick: "Hot and sticky over the SoC at 80°, scattered GPU showers, a cool front
-  from the NVMe at 39°." Phrase tables by heat level, CPU load ("gusty" when busy), memory pressure ("humid").
-  Shown in the chip's tooltip and as the Summary's subtitle.
-- **The bird feels the heat.** The overlay's brand mark gets heat states: Warm = a fanning wing, Hot = a sweat drop,
-  Throttling = panting + a tiny heat shimmer, Cool = a scarf. Drawn as overlays on the existing mark from cached
-  geometry (no per-frame allocation); animation rides the existing 60 ms pulse only while the state is Hot or
-  Throttling. Respects `IMotionPreference` (static pose when reduced motion is on).
-- **Kitchen comparisons + "Sauna".** The Summary's sensor rows carry a quip at milestones (≥ 63 °C "could poach an
-  egg", ≥ 71 "medium-well steak", ≥ 85 "sous-vide setting: done", throttling "the bird has left the sauna").
-  A new achievement **Sauna**: a sensor throttles for the first time while Perch is watching (moment badge, via the
-  achievement framework; see the achievements doc).
+- **Perch weather report** (`WeatherReport`): sky from the hottest level ("Hot and sticky" / "Scorching" / …), wind from
+  CPU (calm < 20%, breeze, gusty ≥ 60%, gale ≥ 85%), humidity from memory (≥ 75%, oppressive ≥ 90%), "scattered GPU
+  showers" when a GPU sensor runs warm, "a cool front from the Disk at 39°" when the coolest sensor is 15° or more
+  below, and a "Stay indoors" line when throttling. In the temperature chip's tooltip (under a divider) and at the top
+  of the Resource monitor's sensor column.
+- **Perch feels the heat** (`PerchFeelsTheHeat`): an emoji badge on the overlay brand mark's lower right from the
+  hottest *level* among visible sensors (a throttling zone wins even when cooler): 🧣 cool, none normal, 🪭 warm,
+  💦 hot, 🥵 throttling; hot and throttling bob on the pulse timer (still under reduced motion). The bird holds its
+  own sensor demand, so it works with the strip off; Quiet mode drops the demand with the setting. Asleep (💤) wins.
+- **Kitchen thermometer** (`KitchenThermometer`): an italic quip under a sensor in the Resource monitor at 55 °C
+  (steamed milk ☕), 63 (poach an egg 🥚), 71 (medium-well steak 🥩), 80 (green tea 🍵), 90 (frying pan 🍳); throttling →
+  "the bird has left the sauna 🧖".
+- **Sauna** 🧖: a hidden Silver moment badge (`AchievementMoments.SensorThrottled`, Special group), recorded the first
+  time a visible sensor reports throttling while Perch is reading sensors. Recorded regardless of the whimsy toggles,
+  like every achievement; its presentation follows the achievement settings.
 
 **Checkpoint 4:** each whimsy item seen live and with Quiet mode on.
 

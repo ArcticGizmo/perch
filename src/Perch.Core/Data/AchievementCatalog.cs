@@ -269,7 +269,12 @@ internal static class AchievementCatalog
             // Gold so it earns the full-screen reveal: the joke lands best mid-juggle.
             Family.Hidden("standing-room-only", "Standing Room Only", "🚇",
                 "Some of you will have to stand.", "So many sessions the overlay's list had to scroll",
-                AchievementTier.Gold, c => c.Moment(AchievementMoments.SessionListOverflowed)));
+                AchievementTier.Gold, c => c.Moment(AchievementMoments.SessionListOverflowed)),
+            // The machine got hot enough that the firmware throttled it while Perch was watching a sensor
+            // (system-monitor-plan SM4). Silver: it's an event, not an achievement anyone should chase.
+            Family.Hidden("sauna", "Sauna", "🧖",
+                "The bird has left the sauna.", "A temperature sensor throttled while Perch was watching",
+                AchievementTier.Silver, c => c.Moment(AchievementMoments.SensorThrottled)));
 
         return families;
     }

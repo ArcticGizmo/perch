@@ -82,11 +82,16 @@ internal sealed class ResourceMonitorWindow : Window
 
     public ResourceMonitorWindow() : this(null, null, null) { }
 
+    private readonly Func<AppSettings>? _effectiveSettings;
+
     /// <param name="sensors">The app's sensor sampler; the window holds a demand on it while open.</param>
     /// <param name="settings">The live settings, for the sensor labels, hidden list and chip choice.</param>
     /// <param name="sensorPrefsChanged">Saves and re-gates the overlay after a sensor edit here.</param>
-    public ResourceMonitorWindow(SensorMonitorHost? sensors, AppSettings? settings, Action? sensorPrefsChanged)
+    /// <param name="effectiveSettings">The Quiet-mode-masked settings, for the playful extras.</param>
+    public ResourceMonitorWindow(SensorMonitorHost? sensors, AppSettings? settings, Action? sensorPrefsChanged,
+        Func<AppSettings>? effectiveSettings = null)
     {
+        _effectiveSettings = effectiveSettings;
         Title = "Resource monitor";
         Width = 1180;
         Height = 880;
@@ -164,7 +169,7 @@ internal sealed class ResourceMonitorWindow : Window
         _summaryPage = new Grid { ColumnDefinitions = new ColumnDefinitions("*,340"), Children = { summaryScroll } };
         if (settings is not null)
         {
-            _sensorsPanel = new SensorsPanel(settings);
+            _sensorsPanel = new SensorsPanel(settings, effectiveSettings);
             _sensorsPanel.PrefsChanged += () => sensorPrefsChanged?.Invoke();
             var sensorsColumn = new Border
             {
@@ -286,6 +291,7 @@ internal sealed class ResourceMonitorWindow : Window
             if (IsVisible && ReferenceEquals(_liveRecording, recording) && t.IsCompletedSuccessfully && t.Result is { } summary)
             {
                 _latestLive = summary;
+                _sensorsPanel?.SetMachine(summary.Cpu, summary.RamTotal > 0 ? (double)summary.RamUsed / summary.RamTotal : 0);
                 if (_pausedAt is null) _summaryView.SetSummary(summary);
             }
             if (_liveAgain)

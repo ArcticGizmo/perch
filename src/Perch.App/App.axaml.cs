@@ -13,6 +13,7 @@ using Perch.Avalonia.Windows;
 using Perch.Data;
 using Perch.Data.Control;
 using Perch.Data.Hypertree;
+using Perch.Data.Sensors;
 using Perch.Data.Sprig;
 using Perch.Platform;
 
@@ -325,6 +326,7 @@ public partial class App : Application
             // Temperatures → the strip's chip. Samples only while a consumer wants it (SyncSensorDemand).
             _sensorHost = new SensorMonitorHost(PlatformServices.SensorReader);
             _sensorHost.Updated += _overlay.Canvas.UpdateSensors;
+            _sensorHost.Updated += OnSensorsForAchievements;
             // Public Claude service status → the overlay's outage footer (only shown when there's an issue).
             _statusHost = new StatusMonitorHost(_overlay.Canvas.UpdateStatus, settings.ServiceStatusIntervalMinutes, _lockWatch);
             // System media session → the overlay's now-playing strip (opt-in; started below when enabled).
@@ -1798,9 +1800,23 @@ public partial class App : Application
         _settings?.SyncDisplayToggles();
     }
 
-    // The overlay's temperature chip wants sensor readings only while the strip and the chip are both on.
-    private void SyncSensorDemand(AppSettings s) =>
+    // The overlay's temperature chip wants sensor readings only while the strip and the chip are both on; the bird's
+    // heat badge wants them while it's on (both read the effective settings, so Quiet mode drops the bird's demand).
+    private void SyncSensorDemand(AppSettings s)
+    {
         _sensorHost?.SetDemand(SensorMonitorHost.ChipDemand, s.ShowSystemMetrics && s.ShowTemperature);
+        _sensorHost?.SetDemand(SensorMonitorHost.BirdDemand, s.PerchFeelsTheHeat);
+    }
+
+    // Sauna: the first reading in which a sensor (one the user hasn't hidden) reports the firmware throttling.
+    private bool _saunaRecorded;
+    private void OnSensorsForAchievements(SensorSnapshot snapshot)
+    {
+        if (_saunaRecorded || _appSettings is not { } s) return;
+        if (!ThermalZones.Visible(snapshot.Temperatures, s.HiddenSensors).Any(r => ThermalZones.Level(r) == HeatLevel.Throttling)) return;
+        _saunaRecorded = true;
+        RecordAchievementMoment(AchievementMoments.SensorThrottled);
+    }
 
     // The chip's right-click menu: which sensor the chip shows (null = hottest), and hiding a sensor.
     private void OnTemperatureChipSensorChosen(string? id)
@@ -2515,7 +2531,7 @@ public partial class App : Application
     // samples between the user's Start and Stop.
     private void OpenResourceMonitor() =>
         _resourceWindow = WindowHost.ShowOrFocus(_resourceWindow,
-            () => new ResourceMonitorWindow(_sensorHost, _appSettings, OnSensorPrefsChanged),
+            () => new ResourceMonitorWindow(_sensorHost, _appSettings, OnSensorPrefsChanged, () => Effective),
             () => _resourceWindow = null, w => w.SetSessions(_lastSessions));
 
     // ── Perch-controlled sessions (docs/session-ui-plan.md) ────────────────────────

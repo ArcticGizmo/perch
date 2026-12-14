@@ -77,3 +77,20 @@ hypertree, chrome…). **Not yet run live:** the window refreshing GPU figures e
 | 4 | Sensors column → GPU | NVML name, load, power, temperature | Adds "x of 32 GB dedicated · y shared" for the N1X; the NPU listed after |
 | 5 | Overlay chip still updates with the window closed | n/a | Yes; the chip's sampler doesn't read per-process GPU counters (no detail without the window) |
 | 6 | On a machine with a discrete GPU (if one is to hand) | n/a | No GPU slices on the bar; one line "Graphics card memory: x in use of y (on the card, not in RAM)" under the legend |
+
+## SM4: whimsy
+
+Verified so far: unit tests (`HeatWhimsyTests`, the Sauna case in `AchievementCatalogTests`, `QuietModeTests`' playful
+set) and the render (`overlay_temperature_{cool,warm,hot,throttling}_1x.png` show the bird's badge,
+`resource_sensors_1x.png` the weather line and quips). **Not yet run live**, including the Sauna unlock (the machine
+has to throttle).
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Settings → search "whimsy" (or "weather") | Perch reacts, achievements, basketball… | Adds **Perch weather report**, **Perch feels the heat**, **Kitchen thermometer**, all on |
+| 2 | Look at the overlay's bird at idle, then during a long build (`dotnet build perch.slnx --no-incremental` a few times) | Plain bird | Idle (≥ 75 °C hottest here): 🪭; under load past 88 °C: 💦 bobbing; on a cool machine: 🧣 |
+| 3 | Hover the temperature chip | Sensor list | Plus a divider and "🌤 Hot and sticky over the SoC at 88°, gusty CPU winds, … a cool front from the Disk at 39°." |
+| 4 | Resource monitor → sensor column | Sensor rows | A forecast line at the top; hot sensors carry a quip ("could poach an egg 🥚"); hidden sensors don't |
+| 5 | Header right-click → Quiet mode → 30 minutes | n/a | The bird sleeps (💤, no badge); the chip tooltip loses the forecast; within 5 s the monitor's sensor column loses the forecast and quips. Turn Quiet off and they come back |
+| 6 | Turn off **System metrics** with Perch feels the heat on | n/a | The bird keeps its badge (it holds its own sensor demand) |
+| 7 | If the machine ever throttles (chip goes red, "throttling") | n/a | Bird 🥵; quip "the bird has left the sauna 🧖"; the hidden **Sauna** badge unlocks (Achievements window, Special) |

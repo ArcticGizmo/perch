@@ -379,6 +379,24 @@ internal static class SettingsRegistry
             PreviewTarget.PerchReacts, nameof(AppSettings.PerchReacts),
             s => s.PerchReacts, (s, v) => s.PerchReacts = v, playful: true),
 
+        Toggle("weather-report", "Perch weather report",
+            "A forecast for your machine from its sensors (\"Hot and sticky over the SoC at 88°, gusty CPU winds\"), in the temperature chip's tooltip and the Resource monitor.",
+            SettingSurface.Whimsy, ["weather", "forecast", "temperature", "sensor", "fun", "whimsy", "heat"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.WeatherReport),
+            s => s.WeatherReport, (s, v) => s.WeatherReport = v, playful: true),
+
+        Toggle("perch-feels-the-heat", "Perch feels the heat",
+            "The bird wears a scarf when the machine is cool, fans itself when warm, sweats when hot and flushes when it throttles. Needs a temperature sensor.",
+            SettingSurface.Whimsy, ["bird", "heat", "temperature", "sweat", "scarf", "fan", "whimsy", "throttle"],
+            PreviewTarget.PerchReacts, nameof(AppSettings.PerchFeelsTheHeat),
+            s => s.PerchFeelsTheHeat, (s, v) => s.PerchFeelsTheHeat = v, playful: true),
+
+        Toggle("kitchen-thermometer", "Kitchen thermometer",
+            "Kitchen comparisons under hot sensors in the Resource monitor (\"could poach an egg\").",
+            SettingSurface.Whimsy, ["kitchen", "egg", "steak", "temperature", "sensor", "fun", "whimsy"],
+            PreviewTarget.None, nameof(AppSettings.KitchenThermometer),
+            s => s.KitchenThermometer, (s, v) => s.KitchenThermometer = v, playful: true),
+
         Toggle("notify-achievement", "Achievement reveal card",
             "Full-screen card reveal when new achievement badges unlock.",
             SettingSurface.Whimsy, ["achievement", "unlock", "badge", "reveal", "card", "trophy"],

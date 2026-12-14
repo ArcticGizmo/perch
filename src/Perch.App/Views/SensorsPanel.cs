@@ -23,6 +23,9 @@ internal sealed class SensorsPanel : StackPanel
     public const int HistoryLength = 60;   // 5 minutes at the sensor monitor's 5 s
 
     private readonly AppSettings _settings;
+    // The Quiet-mode-masked settings, for the playful extras (weather line, kitchen quips); edits still go to _settings.
+    private readonly Func<AppSettings> _effective;
+    private double? _cpu, _memoryFraction;
     private readonly Dictionary<string, List<double>> _history = new();
     private SensorSnapshot _latest = SensorSnapshot.Empty;
     private string? _renaming;
@@ -44,12 +47,20 @@ internal sealed class SensorsPanel : StackPanel
     /// <summary>Raised after a label, hidden flag or chip choice changed in <see cref="AppSettings"/>.</summary>
     public event Action? PrefsChanged;
 
-    public SensorsPanel(AppSettings settings)
+    public SensorsPanel(AppSettings settings, Func<AppSettings>? effective = null)
     {
         _settings = settings;
+        _effective = effective ?? (() => settings);
         Spacing = 2;
         Margin = new Thickness(12, 0, 12, 12);
         Rebuild();
+    }
+
+    /// <summary>The machine's CPU and memory, for the weather report's wind and humidity.</summary>
+    public void SetMachine(double cpuPercent, double memoryFraction)
+    {
+        _cpu = cpuPercent;
+        _memoryFraction = memoryFraction;
     }
 
     public void Update(SensorSnapshot snapshot)
@@ -69,6 +80,13 @@ internal sealed class SensorsPanel : StackPanel
         Children.Clear();
         Children.Add(Header("Temperatures"));
         var all = ThermalZones.Visible(_latest.Temperatures);
+        var shown = all.Where(r => !_settings.HiddenSensors.Contains(r.Id)).ToList();
+        if (_effective().WeatherReport && HeatWhimsy.Forecast(shown, _settings.SensorLabels, _cpu, _memoryFraction) is { } forecast)
+            Children.Add(new TextBlock
+            {
+                Text = "🌤  " + forecast, FontSize = 12, FontStyle = FontStyle.Italic, Foreground = Palette.FgBrush,
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+            });
         if (all.Count == 0)
         {
             Children.Add(Note(_latest.AtUtc == DateTime.MinValue
@@ -158,6 +176,16 @@ internal sealed class SensorsPanel : StackPanel
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             ToolTip.SetTip(label, $"{r.RawName}  ({r.Source})");
+            if (!isHidden && _effective().KitchenThermometer && HeatWhimsy.KitchenQuip(r) is { } quip)
+                label = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        label,
+                        new TextBlock { Text = quip, FontSize = 11, FontStyle = FontStyle.Italic, Foreground = Palette.MutedBrush },
+                    },
+                };
         }
 
         var spark = new SparkControl(_history.GetValueOrDefault(r.Id) ?? [], isHidden ? Palette.Muted : color) { Width = 70, Height = 18, VerticalAlignment = VerticalAlignment.Center };

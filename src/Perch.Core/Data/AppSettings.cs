@@ -430,6 +430,14 @@ internal sealed class AppSettings
     public List<string> HiddenSensors { get; set; } = new();
     public string? TemperatureChipSensor { get; set; }
 
+    // The sensors' whimsy (system-monitor-plan SM4), all playful so Quiet mode silences them, all on by default:
+    //  • WeatherReport       — a forecast line from the sensors in the chip's tooltip and the monitor's sensor column.
+    //  • PerchFeelsTheHeat   — the overlay's bird wears a scarf / fan / sweat drop / flush with the hottest sensor.
+    //  • KitchenThermometer  — kitchen comparisons under hot sensors in the Resource monitor.
+    public bool WeatherReport { get; set; } = true;
+    public bool PerchFeelsTheHeat { get; set; } = true;
+    public bool KitchenThermometer { get; set; } = true;
+
     // Experimental. When on, idle (waiting-for-the-lead) teammates are dropped from the overlay roster
     // instead of lingering as greyed rows — only teammates actively working are shown. Purely a display
     // filter: the teammates are still tracked, and a hidden one reappears the moment it starts working

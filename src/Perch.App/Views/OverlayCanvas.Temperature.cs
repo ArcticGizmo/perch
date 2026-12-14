@@ -29,6 +29,11 @@ public partial class OverlayCanvas
     private Rect _tempChipRect;
     private bool _hoveredTempChip;
 
+    // SM4 whimsy: the bird's heat badge (computed with the readings, never in Render) and the forecast in the tooltip.
+    private bool _showHeatBadge = true, _showWeather = true;
+    private HeatLevel? _birdLevel;
+    private string? _birdBadge;
+
     /// <summary>Raised from the chip's right-click menu: the sensor the chip should show (null = hottest).</summary>
     public event Action<string?>? TemperatureChipSensorChosen;
     /// <summary>Raised from the chip's right-click menu: hide (true) or show (false) a sensor.</summary>
@@ -39,6 +44,16 @@ public partial class OverlayCanvas
     {
         if (_showTemperature == show) return;
         _showTemperature = show;
+        InvalidateVisual();
+    }
+
+    /// <summary>The playful sensor features: the bird's heat badge and the weather line in the chip's tooltip.</summary>
+    public void SetHeatWhimsy(bool birdBadge, bool weather)
+    {
+        if (_showHeatBadge == birdBadge && _showWeather == weather) return;
+        _showHeatBadge = birdBadge;
+        _showWeather = weather;
+        RecomputeTemperatures();
         InvalidateVisual();
     }
 
@@ -67,7 +82,27 @@ public partial class OverlayCanvas
             _chipValueText = ThermalZones.FormatShort(t.Celsius);
             _chipLabelText = ThermalZones.ShortLabel(t, _sensorLabels);
         }
-        if (_showSystemMetrics) InvalidateVisual();
+        var birdLevel = _showHeatBadge ? HeatWhimsy.BirdLevel(_visibleTemps) : null;
+        var badge = HeatWhimsy.BirdBadge(birdLevel);
+        bool birdChanged = badge != _birdBadge || birdLevel != _birdLevel;
+        _birdLevel = birdLevel;
+        _birdBadge = badge;
+        if (_showSystemMetrics || birdChanged) InvalidateVisual();
+    }
+
+    /// <summary>The bird's heat badge, drawn over the brand mark's lower right. Hot and throttling bob on the
+    /// overlay's pulse (still under reduced motion: Pulse.Intensity holds at full).</summary>
+    private void DrawHeatBadge(DrawingContext ctx)
+    {
+        if (_birdBadge is not { } badge || _brandRect.Width <= 0) return;
+        double bob = 0;
+        if (HeatWhimsy.BirdAnimates(_birdLevel) && !Pulse.ReduceMotion)
+        {
+            bob = -1.5 * Pulse.Intensity();
+            _anySpinnerThisFrame = true;
+        }
+        var ft = OverlayDraw.Emoji(badge, 10, MutedBrush);
+        OverlayDraw.EmojiCentered(ctx, ft, _brandRect.Right - 1, _brandRect.Bottom - 2 + bob, 10);
     }
 
     private bool TempChipVisible => _showSystemMetrics && _showTemperature && _chipTemp is not null;
@@ -151,6 +186,12 @@ public partial class OverlayCanvas
             string extra = level == HeatLevel.Throttling ? " · throttling" : "";
             lines.Add(new($"{ThermalZones.Format(r.Celsius)}  {ThermalZones.Label(r, _sensorLabels)}{extra}{chip}",
                 level >= HeatLevel.Warm ? HeatColor(level) : OverlayTooltip.FgColor, false));
+        }
+        if (_showWeather && HeatWhimsy.Forecast(_visibleTemps, _sensorLabels,
+                _sysMetrics.HasData ? _sysMetrics.CpuPercent : null, _sysMetrics.HasData ? _sysMetrics.RamPercent / 100 : null) is { } forecast)
+        {
+            lines.Add(OverlayTooltip.Line.Divider);
+            lines.Add(new("🌤  " + forecast, OverlayTooltip.FgColor, false));
         }
         lines.Add(new("Click for the Resource monitor · right-click to choose", OverlayTooltip.MutedColor, false));
         Tooltip().ShowLines(lines, ToScreen(_tempChipRect.Left, _tempChipRect.Bottom + 4));

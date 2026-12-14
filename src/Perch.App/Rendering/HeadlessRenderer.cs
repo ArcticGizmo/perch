@@ -906,6 +906,7 @@ internal static class HeadlessRenderer
             sensorSettings.HiddenSensors.Add(@"tz:\_TZ.TGPU");
             sensorSettings.TemperatureChipSensor = "disk:0";
             var panel = new SensorsPanel(sensorSettings) { Width = 340 };
+            panel.SetMachine(72, 0.8);   // gusty and humid, for the weather line
             for (int i = 0; i < 12; i++) panel.Update(sampleSensors with { Temperatures = SampleData.Sensors(socC: 74 + 6 * Math.Sin(i / 2.0)).Temperatures });
             RenderControl(new Border { Background = Palette.SurfaceSunkenBrush, Child = panel, Width = 340 },
                 Path.Combine(outDir, "resource_sensors_1x.png"), 96);
