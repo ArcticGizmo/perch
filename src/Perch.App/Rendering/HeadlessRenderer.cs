@@ -79,7 +79,8 @@ internal static class HeadlessRenderer
         ResolveIdeIcons(canvas);   // real host-editor icons for IDE-hosted sample rows (fake paths → vector mark)
         canvas.UpdateUsage(SampleData.OrgUsages());
         canvas.UpdateSystemMetrics(new SystemMetrics(CpuPercent: 37.5, UsedRamBytes: 12_000_000_000, TotalRamBytes: 32_000_000_000));
-        canvas.UpdateSensors(SampleData.Sensors());
+        foreach (var reading in SampleData.SensorHistory()) canvas.UpdateSensors(reading);
+        canvas.SetTemperatureFire(90);
         canvas.UpdateSessionMetrics(new Dictionary<string, SessionMetrics>
         {
             ["1234"] = new(CpuPercent: 24.0, RamBytes: 1_800_000_000, ProcessCount: 5),
@@ -593,8 +594,9 @@ internal static class HeadlessRenderer
         RenderControl(emptyProbe, Path.Combine(outDir, "overlay_empty_1x.png"), 96);
         RenderControl(emptyProbe, Path.Combine(outDir, "overlay_empty_1.5x.png"), 144);
 
-        // The temperature chip at each heat level (system-monitor-plan SM1): cool, warm, hot, throttling (the SoC's
-        // passive limit under 100), a user-chosen sensor with a user label, and no sensors at all (bars full width).
+        // The temperature row at each heat level, over ten minutes of history ending at that reading: cool, warm, hot
+        // (on fire past 90), throttling (the SoC's passive limit under 100), a user-chosen sensor with a user label,
+        // the fire off, and no sensors at all (no row).
         foreach (var (name, sensorSnap, chosen) in new (string, Perch.Platform.SensorSnapshot, string?)[]
         {
             ("cool", SampleData.Sensors(socC: 41) with { Temperatures = SampleData.Sensors(socC: 41).Temperatures.Where(t => t.Source != Perch.Platform.SensorSource.Gpu && !t.RawName.EndsWith("TGPU")).ToList() }, null),
@@ -603,6 +605,7 @@ internal static class HeadlessRenderer
             ("throttling", SampleData.Sensors(socC: 97) with { Temperatures = SampleData.Sensors(socC: 97).Temperatures
                 .Select(t => t.RawName.EndsWith("TSOC") ? t with { PassiveLimitPercent = 62 } : t).ToList() }, null),
             ("chosen", SampleData.Sensors(socC: 80), "disk:0"),
+            ("nofire", SampleData.Sensors(socC: 93), null),
             ("none", Perch.Platform.SensorSnapshot.Empty, null),
         })
         {
@@ -611,9 +614,15 @@ internal static class HeadlessRenderer
             tempProbe.UpdateSystemMetrics(SampleData.SystemMetrics());
             tempProbe.SetSensorPreferences(chosen is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["disk:0"] = "NVMe" },
                 [], chosen);
-            tempProbe.UpdateSensors(sensorSnap);
+            tempProbe.SetTemperatureFire(name == "nofire" ? null : 90);
+            if (sensorSnap.Temperatures.Count > 0)
+            {
+                double end = sensorSnap.Temperatures.First(t => t.RawName.EndsWith("TSOC")).Celsius;
+                foreach (var reading in SampleData.SensorHistory(end).SkipLast(1)) tempProbe.UpdateSensors(reading);
+            }
+            tempProbe.UpdateSensors(sensorSnap with { AtUtc = DateTime.UtcNow.AddSeconds(1) });
             RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1x.png"), 96);
-            if (name == "warm") RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1.5x.png"), 144);
+            if (name is "warm" or "hot") RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1.5x.png"), 144);
         }
 
         // This machine's real sensors, through the platform reader: proves the PDH/NVML/IOCTL interop on this head.
@@ -635,6 +644,7 @@ internal static class HeadlessRenderer
             var liveProbe = new OverlayCanvas();
             liveProbe.Update([]);
             liveProbe.UpdateSystemMetrics(SampleData.SystemMetrics());
+            liveProbe.SetTemperatureFire(90);
             liveProbe.UpdateSensors(live);
             RenderControl(liveProbe, Path.Combine(outDir, "overlay_temperature_live_1x.png"), 96);
         }

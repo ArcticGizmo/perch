@@ -160,3 +160,22 @@ yours); the render harness opens a big group past "+N more" (`resource_summary_l
 | 1 | Live → open a group with more than 12 processes (Windows, or a session running tests) | "+20 more" is plain text | "+20 more" highlights on hover; a click lists every process; the last row then reads **Show fewer** and collapses it |
 | 2 | Same on the Docker / WSL row's container list (more than 10 containers) | "+4 more, 14 MB" plain | Expands and collapses the same way |
 | 3 | **Start recording** | Switched to Recording; "Summary" didn't read as the way back | The first tab is **Live** (tooltip: keeps running while you record); clicking it shows the live view updating while the recording carries on (the status line still says ● Recording) |
+
+## Feedback round: temperature row and fire
+
+Verified so far: unit tests (`TemperatureHistoryTests`: the row's series for hottest / chosen / hidden sensors,
+duplicate and empty reads, the 120-reading window, the graph range and flame headroom; Quiet mode lists the fire
+toggle), renders over ten minutes of sample history (`overlay_temperature_{cool,warm,hot,throttling,chosen,nofire,none}_1x.png`,
+warm and hot at 1.5×), and the paint bench (unchanged at 214 KB/frame). **Not yet run live:** the history filling
+over minutes, the flame flicker on screen, and the Settings preview.
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Overlay with System metrics on | A chip beside CPU/RAM | Bars run full width; a third row **TEMP** with a graph and "SoC 82°" at the right. The line starts as a short tick and grows leftwards over 10 minutes |
+| 2 | Hover / click / right-click the row | Same on the chip | Sensor tooltip (+ weather) / Resource monitor / "Temperature row shows ▸", "Show sensors ▸" |
+| 3 | Pick **Disk** from "Temperature row shows" | n/a | The graph redraws from the disk's own past readings at once, not from empty |
+| 4 | Run a long build (`dotnet build perch.slnx --no-incremental` a few times) until the hottest sensor passes 90 °C | n/a | The part of the line past 90 glows and grows flickering flames; the reading turns red |
+| 5 | Settings → search "fire" | n/a | **Temperature on fire** (toggle) and **Fire threshold (°C)** (stepper). Lower the threshold to 80: the flames follow at once on the overlay and in the preview |
+| 6 | Turn **Temperature on fire** off, or Quiet mode on | n/a | The line stays, the flames go |
+| 7 | Windows → Accessibility → Visual effects → Animation effects off | n/a | Flames hold still (no flicker) |
+| 8 | Turn **Temperature** off | n/a | The row goes and the strip shrinks back to CPU and RAM |

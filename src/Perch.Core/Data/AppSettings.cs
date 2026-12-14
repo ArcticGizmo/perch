@@ -419,8 +419,9 @@ internal sealed class AppSettings
     public bool ShowSessionMetrics       { get; set; }
     public bool IncludeSubprocessMetrics { get; set; }
 
-    // Temperature chip on the system metrics strip (docs/system-monitor-plan.md SM1). Only shows while
-    // ShowSystemMetrics is on and at least one sensor reads; on by default so turning the strip on brings it.
+    // Temperature row on the system metrics strip, under CPU and RAM with a graph of the last ten minutes (it was a
+    // chip beside the bars until the feedback round after SM6). Only shows while ShowSystemMetrics is on and at least
+    // one sensor reads; on by default so turning the strip on brings it.
     //  • SensorLabels          — the user's own name for a sensor, keyed by TemperatureReading.Id.
     //  • HiddenSensors         — sensor ids left out of the chip, its tooltip and the hottest-sensor pick.
     //  • TemperatureChipSensor — the sensor the chip shows; null = the hottest visible one.
@@ -437,6 +438,11 @@ internal sealed class AppSettings
     public bool WeatherReport { get; set; } = true;
     public bool PerchFeelsTheHeat { get; set; } = true;
     public bool KitchenThermometer { get; set; } = true;
+
+    // The overlay temperature row's graph catches fire where it runs at or past TemperatureFireCelsius (playful, so
+    // Quiet mode puts it out). The threshold is in °C whatever unit the readings show in.
+    public bool TemperatureFire { get; set; } = true;
+    public int TemperatureFireCelsius { get; set; } = 90;
 
     // Experimental. When on, idle (waiting-for-the-lead) teammates are dropped from the overlay roster
     // instead of lingering as greyed rows — only teammates actively working are shown. Purely a display

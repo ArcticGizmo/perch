@@ -31,6 +31,11 @@ public sealed record FixedColors
     public required Rgb Hypertree { get; init; }
     /// <summary>The sprig mark heading the overlay's Sprig section (sprig's brand green).</summary>
     public required Rgb Sprig { get; init; }
+    /// <summary>The temperature graph's fire (playful): a tongue's red-orange edge, its orange body and its yellow
+    /// core. Fire is fire under every theme.</summary>
+    public required Rgb FlameOuter { get; init; }
+    public required Rgb FlameMid { get; init; }
+    public required Rgb FlameCore { get; init; }
 
     /// <summary>The one true fixed palette.</summary>
     public static readonly FixedColors Default = new()
@@ -42,6 +47,9 @@ public sealed record FixedColors
         Basketball = new(232, 118, 42),   // leather orange; reads on light and dark
         Hypertree  = new(21, 186, 150),   // the midpoint of Hypertree's #15BC72 → #14B7BB logo gradient
         Sprig      = new(57, 169, 50),    // the midpoint of sprig's #0C8444 → #66CF1F logo gradient
+        FlameOuter = new(242, 74, 29),
+        FlameMid   = new(255, 138, 31),
+        FlameCore  = new(255, 216, 74),
     };
 
     /// <summary>These colours as seen under a colour-vision deficiency, for the designer's live preview
@@ -58,6 +66,9 @@ public sealed record FixedColors
             Basketball = CvdSim.Simulate(Basketball, type),
             Hypertree  = CvdSim.Simulate(Hypertree, type),
             Sprig      = CvdSim.Simulate(Sprig, type),
+            FlameOuter = CvdSim.Simulate(FlameOuter, type),
+            FlameMid   = CvdSim.Simulate(FlameMid, type),
+            FlameCore  = CvdSim.Simulate(FlameCore, type),
         };
     }
 

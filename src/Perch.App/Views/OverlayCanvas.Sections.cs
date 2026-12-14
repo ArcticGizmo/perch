@@ -62,7 +62,7 @@ public sealed partial class OverlayCanvas
     // strip getters return their real (non-zero) heights.
     private double SectionHeight(OverlaySection s) => s switch
     {
-        OverlaySection.SystemInfo    => SysMetricsStripHeight,
+        OverlaySection.SystemInfo    => SysMetricsHeight,
         OverlaySection.ClaudeMetrics => UsageStripHeight,
         OverlaySection.QuickLinks    => QuickLinksRowHeight,
         OverlaySection.Remembar      => RemembarStripHeight,

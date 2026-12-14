@@ -25,6 +25,7 @@ public class QuietModeTests
         nameof(AppSettings.WeatherReport),
         nameof(AppSettings.PerchFeelsTheHeat),
         nameof(AppSettings.KitchenThermometer),
+        nameof(AppSettings.TemperatureFire),
     };
 
     [Fact]

@@ -250,6 +250,25 @@ internal static class SampleData
         [new("gpu:nvml:0", "NVIDIA RTX Spark N1X", 57, 2.03, 4)],
         128L * 1024 * 1024 * 1024);
 
+    /// <summary>Ten minutes of readings for the temperature row's graph, 5 s apart: the SoC idling in the low 70s,
+    /// then a build pushing it up to <paramref name="endC"/> over the last two minutes (past 90 the line catches fire).
+    /// The newest reading is <see cref="Sensors"/> at <paramref name="endC"/>.</summary>
+    public static IReadOnlyList<Perch.Platform.SensorSnapshot> SensorHistory(double endC = 94, int count = 120)
+    {
+        var rng = new Random(3);
+        var now = DateTime.UtcNow;
+        var list = new List<Perch.Platform.SensorSnapshot>(count);
+        for (int i = 0; i < count; i++)
+        {
+            int fromEnd = count - 1 - i;
+            double idle = Math.Min(endC, 72) + 2 * Math.Sin(i / 9.0);
+            double soc = fromEnd >= 24 ? idle : endC - (endC - idle) * fromEnd / 24.0;
+            if (fromEnd > 0) soc += (rng.NextDouble() - 0.5) * 2.4;
+            list.Add(Sensors(socC: fromEnd == 0 ? endC : soc) with { AtUtc = now.AddSeconds(-5 * fromEnd) });
+        }
+        return list;
+    }
+
     /// <summary>Inside the sample's 7 GB <c>vmmem</c> (system-monitor-plan SM6): Linux using 4.5 GB of a 16 GB VM, a
     /// compose project's containers holding 1.2 GB of it, 2.1 GB of file cache, and the rest freed but not returned.</summary>
     public static Perch.Data.Resources.LinuxVmSnapshot LinuxVm()

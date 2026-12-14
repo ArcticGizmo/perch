@@ -211,7 +211,7 @@ internal static class SettingsRegistry
             s => s.ShowSystemMetrics, (s, v) => s.ShowSystemMetrics = v),
 
         Toggle("temperature-chip", "Temperature",
-            "A temperature chip beside the system metrics bars: the hottest sensor (or the one you pick from its right-click menu), coloured by how hot it is. Hover for every sensor. Needs System metrics.",
+            "A temperature row under the system metrics bars: the last ten minutes as a graph and the reading now, from the hottest sensor (or the one you pick from its right-click menu), coloured by how hot it is. Hover for every sensor. Needs System metrics.",
             SettingSurface.SystemMetrics, ["temperature", "temp", "thermal", "heat", "hot", "sensor", "gpu", "disk", "throttle", "throttling", "celsius"],
             PreviewTarget.SystemMetrics, nameof(AppSettings.ShowTemperature),
             s => s.ShowTemperature, (s, v) => s.ShowTemperature = v),
@@ -396,6 +396,18 @@ internal static class SettingsRegistry
             SettingSurface.Whimsy, ["kitchen", "egg", "steak", "temperature", "sensor", "fun", "whimsy"],
             PreviewTarget.None, nameof(AppSettings.KitchenThermometer),
             s => s.KitchenThermometer, (s, v) => s.KitchenThermometer = v, playful: true),
+
+        Toggle("temperature-fire", "Temperature on fire",
+            "The temperature row's graph bursts into flames wherever it runs past the fire threshold.",
+            SettingSurface.Whimsy, ["fire", "flame", "flames", "burn", "temperature", "graph", "hot", "whimsy", "heat"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.TemperatureFire),
+            s => s.TemperatureFire, (s, v) => s.TemperatureFire = v, playful: true),
+
+        Stepper("temperature-fire-threshold", "Fire threshold (°C)",
+            "The temperature, in °C, past which the temperature row's graph catches fire.",
+            SettingSurface.Whimsy, ["fire", "flame", "threshold", "temperature", "celsius", "degrees", "hot"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.TemperatureFireCelsius),
+            s => s.TemperatureFireCelsius, (s, v) => s.TemperatureFireCelsius = v),
 
         Toggle("notify-achievement", "Achievement reveal card",
             "Full-screen card reveal when new achievement badges unlock.",

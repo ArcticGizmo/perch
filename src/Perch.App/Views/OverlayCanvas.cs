@@ -2241,7 +2241,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         // few px above the boundary so the clearance reads even.
         if (NextVisibleSection(OverlaySection.SystemInfo) == OverlaySection.ClaudeMetrics)
         {
-            double sepY = SystemInfoTop + SysMetricsStripHeight - 4;
+            double sepY = SystemInfoTop + SysMetricsHeight - 4;
             ctx.DrawLine(OverlayDraw.Pen(OverlayDraw.Brush(SepColor), 1),
                 new Point(HorizPad, sepY), new Point(width - HorizPad, sepY));
         }
@@ -5322,7 +5322,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         // Right-clicking a strip toggles just that strip off (only when it's actually showing); the
         // header menu below can turn either back on.
         bool overSystemStrip = ShowFullPanel && _showSystemMetrics
-                               && p.Y >= SystemInfoTop && p.Y < SystemInfoTop + SysMetricsStripHeight;
+                               && p.Y >= SystemInfoTop && p.Y < SystemInfoTop + SysMetricsHeight;
         if (overSystemStrip)
         {
             items.Add(MenuItem("Analyse resource usage…", () => ResourceAnalysisRequested?.Invoke()));

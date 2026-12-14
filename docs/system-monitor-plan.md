@@ -352,6 +352,23 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
 
 **Checkpoint 6.**
 
+### Feedback round after SM6
+
+- **Temperature row** (replaces SM1's chip). Under CPU and RAM on the system metrics strip: "TEMP", a graph of the
+  last ten minutes, and the sensor's short label and reading at the right, tinted by heat level; the strip grows by the
+  row (`SysMetricsHeight`) only while it shows. Hover, click and right-click do what the chip did ("Temperature row
+  shows ▸"). Throttling washes the row and breathes. `TemperatureHistory` (Core, pure, tested) keeps the last 120
+  readings (5 s apart) of every plausible sensor, hidden ones included, so hiding a sensor or switching the row's
+  sensor redraws the past; the series follows the same pick as the row (chosen sensor, else hottest visible). The line
+  and fill are built once per change of data or size, never while painting. The 5-second sampler only runs while the
+  row (or the bird, or the monitor) wants it, so the history covers the time it has been on screen.
+- **Temperature on fire** (playful, Whimsy, default on) + **Fire threshold (°C)** (stepper, default 90): where the line
+  is at or past the threshold it glows and grows flickering flames (red-orange edge, orange body, yellow core; new fixed
+  hues `FixedColors.FlameOuter/Mid/Core`, since fire is fire under every theme). Drawn from ellipses and lines, no
+  geometry per frame; flickers on the per-frame timer and holds still under reduced motion. The graph gets 6° more
+  headroom when the threshold is reached. Paint bench unchanged (214 KB/frame before and after).
+- **Live tab, "+N more", delete a recording:** see Follow-ups and SM2.
+
 ### Deferred: R6 elevated helper
 
 Revisit after SM5. Default answer: offer to open WPR/RAMMap when a kernel-pool or overhead-growth finding fires.
@@ -367,7 +384,9 @@ Revisit after SM5. Default answer: offer to open WPR/RAMMap when a kernel-pool o
 
 | Setting | Kind | Where |
 |---|---|---|
-| `ShowTemperature` | toggle, default on | System & metrics; needs System metrics |
+| `ShowTemperature` | toggle, default on (the row; was the chip) | System & metrics; needs System metrics |
+| `TemperatureFire` | toggle, `playful: true`, default on | Fun |
+| `TemperatureFireCelsius` | stepper, default 90 | Fun |
 | `TemperatureUnit` | Celsius / Fahrenheit | System & metrics (SM2) |
 | `SensorLabels`, `HiddenSensors`, `TemperatureChipSensor` | not a Settings control | chip menu, Summary |
 | `WeatherReport`, `PerchFeelsTheHeat`, `KitchenThermometer` | toggles, `playful: true` | Fun |
