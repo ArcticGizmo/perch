@@ -210,8 +210,14 @@ internal static class SettingsRegistry
             PreviewTarget.SystemMetrics, nameof(AppSettings.ShowSystemMetrics),
             s => s.ShowSystemMetrics, (s, v) => s.ShowSystemMetrics = v),
 
+        Toggle("system-metrics-timeline", "CPU and RAM timelines",
+            "Draw CPU and RAM as graphs of the last fifteen minutes (0–100%), like the temperature row, instead of simple bars. You can also switch from the system metrics' right-click menu. Needs System metrics.",
+            SettingSurface.SystemMetrics, ["cpu", "ram", "memory", "timeline", "graph", "history", "chart", "sparkline", "simple", "bars"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.SystemMetricsTimeline),
+            s => s.SystemMetricsTimeline, (s, v) => s.SystemMetricsTimeline = v),
+
         Toggle("temperature-chip", "Temperature",
-            "A temperature row under the system metrics bars: the last ten minutes as a graph and the reading now, from the hottest sensor (or the one you pick from its right-click menu), coloured by how hot it is. Hover for every sensor. Needs System metrics.",
+            "A temperature row under the system metrics bars: the last fifteen minutes as a graph and the reading now, from the hottest sensor (or the one you pick from its right-click menu), coloured by how hot it is. Hover for every sensor. Needs System metrics.",
             SettingSurface.SystemMetrics, ["temperature", "temp", "thermal", "heat", "hot", "sensor", "gpu", "disk", "throttle", "throttling", "celsius"],
             PreviewTarget.SystemMetrics, nameof(AppSettings.ShowTemperature),
             s => s.ShowTemperature, (s, v) => s.ShowTemperature = v),

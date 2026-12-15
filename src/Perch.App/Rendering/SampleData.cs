@@ -250,10 +250,10 @@ internal static class SampleData
         [new("gpu:nvml:0", "NVIDIA RTX Spark N1X", 57, 2.03, 4)],
         128L * 1024 * 1024 * 1024);
 
-    /// <summary>Ten minutes of readings for the temperature row's graph, 5 s apart: the SoC idling in the low 70s,
+    /// <summary>Fifteen minutes of readings for the temperature row's graph, 5 s apart: the SoC idling in the low 70s,
     /// then a build pushing it up to <paramref name="endC"/> over the last two minutes (past 90 the line catches fire).
     /// The newest reading is <see cref="Sensors"/> at <paramref name="endC"/>.</summary>
-    public static IReadOnlyList<Perch.Platform.SensorSnapshot> SensorHistory(double endC = 94, int count = 120)
+    public static IReadOnlyList<Perch.Platform.SensorSnapshot> SensorHistory(double endC = 94, int count = 180)
     {
         var rng = new Random(3);
         var now = DateTime.UtcNow;
@@ -291,6 +291,28 @@ internal static class SampleData
     /// <summary>Whole-machine CPU + RAM strip reading for the metrics header.</summary>
     public static SystemMetrics SystemMetrics() =>
         new(CpuPercent: 37.5, UsedRamBytes: 12_000_000_000, TotalRamBytes: 32_000_000_000);
+
+    /// <summary>Fifteen minutes of whole-machine readings, 2 s apart (newest now), for the strip's timeline mode: CPU idling
+    /// around 10% with a one-minute build spike ten minutes ago and another build over the last three minutes,
+    /// settling at <see cref="SystemMetrics"/>'s 37.5%; RAM climbing slowly from 30% to its 37.5%. The newest reading is
+    /// <see cref="SystemMetrics"/>.</summary>
+    public static IReadOnlyList<(SystemMetrics Metrics, DateTime AtUtc)> SystemMetricsHistory(int count = 450)
+    {
+        var rng = new Random(5);
+        var now = DateTime.UtcNow;
+        const long total = 32_000_000_000;
+        var list = new List<(SystemMetrics, DateTime)>(count);
+        for (int i = 0; i < count - 1; i++)
+        {
+            double age = 2.0 * (count - 1 - i);
+            bool build = age is > 570 and < 630 or > 60 and < 180;
+            double cpu = build ? 85 + rng.NextDouble() * 13 : 8 + rng.NextDouble() * 8 + (age <= 60 ? 25 : 0);
+            double ram = 37.5 - 7.5 * age / 900 + (rng.NextDouble() - 0.5) + (build ? 4 : 0);
+            list.Add((new(cpu, (long)(total * ram / 100), total), now.AddSeconds(-age)));
+        }
+        list.Add((SystemMetrics(), now));
+        return list;
+    }
 
     /// <summary>Per-session CPU/RAM readings keyed by pid, for the two busiest sample rows.</summary>
     public static IReadOnlyDictionary<string, SessionMetrics> SessionMetrics() =>

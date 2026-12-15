@@ -496,6 +496,7 @@ public partial class App : Application
             _overlay.Canvas.SystemMetricsToggleRequested += SetSystemMetricsEnabled;
             _overlay.Canvas.ResourceAnalysisRequested += OpenResourceMonitor;
             _overlay.Canvas.TemperatureChipSensorChosen += OnTemperatureChipSensorChosen;
+            _overlay.Canvas.SystemMetricsTimelineChanged += OnSystemMetricsTimelineChanged;
             _overlay.Canvas.SensorHiddenChanged += OnSensorHiddenChanged;
             _overlay.Canvas.UsageToggleRequested += SetUsageEnabled;
             // Per-account usage collapse: clicking an account collapses its bars to a chip (or expands a chip).
@@ -1812,6 +1813,16 @@ public partial class App : Application
         if (!ThermalZones.Visible(snapshot.Temperatures, s.HiddenSensors).Any(r => ThermalZones.Level(r) == HeatLevel.Throttling)) return;
         _saunaRecorded = true;
         RecordAchievementMoment(AchievementMoments.SensorThrottled);
+    }
+
+    // The system strip's right-click menu: CPU and RAM as timelines or simple bars.
+    private void OnSystemMetricsTimelineChanged(bool timeline)
+    {
+        if (_appSettings is not { } s || _overlay is null) return;
+        s.SystemMetricsTimeline = timeline;
+        s.Save();
+        OverlaySettingsGates.Apply(_overlay.Canvas, s);
+        _settings?.SyncDisplayToggles();
     }
 
     // The chip's right-click menu: which sensor the chip shows (null = hottest), and hiding a sensor.

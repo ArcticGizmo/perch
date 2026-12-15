@@ -3,22 +3,28 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Perch.Avalonia.Rendering;
 using Perch.Avalonia.Theming;
+using Perch.Data;
 using Perch.Data.Sensors;
 using Perch.Platform;
 
 namespace Perch.Avalonia.Views;
 
 // The temperature row on the system metrics strip (docs/system-monitor-plan.md, the feedback round after SM6; it was a
-// chip beside the bars in SM1): under CPU and RAM, a "TEMP" caption, the last ten minutes as a bed of heat coloured by
-// height (and burning past the fire threshold), and the sensor's short label and reading at the right, tinted by heat
-// level. (Flames behind the caption and the bird's heat badges came and went in review: the graph carries it.) While the reading is past the fire threshold, flames burn
+// chip beside the bars in SM1): under CPU and RAM, a "TEMP" caption, the last fifteen minutes as a bed of heat coloured by
+// height (and burning past the fire threshold), and the reading at the right, tinted by heat level. (The sensor's short
+// label sat beside the reading until the CPU/RAM timelines landed; it meant nothing to most people, and dropping it lets
+// the graph span the bars' track, so the three rows line up. Hover still names every sensor.) (Flames behind the caption and the bird's heat badges came and went in review: the graph carries it.) While the reading is past the fire threshold, flames burn
 // behind the TEMP caption (playful). Hover lists every sensor; click opens the Resource monitor; right-click picks the row's sensor or hides
 // one. Every derived value (visible list, the row's reading and texts, the series and its geometry) is computed when
 // data, preferences or size change, never in Render: paint only draws the cached line and the flames.
 public partial class OverlayCanvas
 {
     private const double TempRowH = 26;
-    private const double TempValueW = 74;   // "SoC  82°" at the right, like the bars' percentage column but wider
+    // The burning graph and the throttling wash animate at ~8 fps rather than the pulse's ~17: they show when the machine
+    // is already hot, and every animation frame repaints the whole overlay, so Perch shouldn't add much heat of its own.
+    private const int HeatFrameMs = 125;
+    // Set while painting when the burning graph or the throttling wash is on screen (cleared at the start of each paint).
+    private bool _anyHeatThisFrame;
 
     private bool _showTemperature = true;
     private SensorSnapshot _sensors = SensorSnapshot.Empty;
@@ -27,14 +33,16 @@ public partial class OverlayCanvas
     private string? _chipSensorId;
     private IReadOnlyList<TemperatureReading> _visibleTemps = [];
     private TemperatureReading? _chipTemp;
-    private string _chipValueText = "", _chipLabelText = "";
+    private string _chipValueText = "";
     private Rect _tempChipRect;
     private bool _hoveredTempChip;
 
-    // The graph: readings kept for ten minutes, the row's series (and its neighbour-blended copy), and its fill, edge
-    // and the reading at each pixel column, built once per change of data or size.
+    // The graph: readings kept for fifteen minutes, the row's series (with each reading's age, and its neighbour-blended
+    // copy), and its fill, edge and the reading at each pixel column on the shared time axis (TimelineAxis), built once
+    // per change of data or size.
     private readonly TemperatureHistory _tempHistory = new();
     private IReadOnlyList<double> _tempSeries = [];
+    private double[] _tempAges = [];
     private double[] _tempSmoothed = [];
     private double[] _tempCols = [], _tempTops = [];
     private double? _fireAt;
@@ -107,12 +115,9 @@ public partial class OverlayCanvas
         bool wasVisible = TempChipVisible;
         _visibleTemps = ThermalZones.Visible(_sensors.Temperatures, _hiddenSensors);
         _chipTemp = ThermalZones.ChipReading(_visibleTemps, _chipSensorId);
-        if (_chipTemp is { } t)
-        {
-            _chipValueText = ThermalZones.FormatShort(t.Celsius);
-            _chipLabelText = ThermalZones.ShortLabel(t, _sensorLabels);
-        }
-        _tempSeries = _tempHistory.Series(_chipSensorId, _hiddenSensors);
+        if (_chipTemp is { } t) _chipValueText = ThermalZones.FormatShort(t.Celsius);
+        (_tempAges, var values) = _tempHistory.Timed(_chipSensorId, _hiddenSensors);
+        _tempSeries = values;
         _tempSmoothed = TemperatureHistory.Smooth(_tempSeries);
         // The graph burns while the newest reading is at or past the threshold (the same test as the caption's fire).
         _tempBurning = _fireAt is { } fire && _tempSeries.Count > 1 && _tempSeries[^1] >= fire;
@@ -126,7 +131,7 @@ public partial class OverlayCanvas
     private bool TempChipVisible => _showSystemMetrics && _showTemperature && _chipTemp is not null;
 
     /// <summary>The system strip's height: the CPU and RAM rows, plus the temperature row when it shows.</summary>
-    private double SysMetricsHeight => SysMetricsStripHeight + (TempChipVisible ? TempRowH : 0);
+    private double SysMetricsHeight => SysBarsHeight + (TempChipVisible ? TempRowH : 0);
 
     // The CPU/RAM bars run the full width now that the temperature has its own row.
     private double SysBarsRight(double width) => width - HorizPad;
@@ -139,7 +144,7 @@ public partial class OverlayCanvas
         _                    => ApiErrorColor,
     };
 
-    // Caption | graph | label + reading, in the bars' columns (caption 46 px, like UsageBarRenderer's).
+    // Caption | graph | reading, in the bars' columns (SysGraphRect), so the graph spans the bars' track.
     private void DrawTemperatureChip(DrawingContext ctx, double width)
     {
         if (!TempChipVisible || _chipTemp is not { } t)
@@ -147,7 +152,7 @@ public partial class OverlayCanvas
             _tempChipRect = default;
             return;
         }
-        double top = SystemInfoTop + 2 + BarRowHeight * 2 + 2;
+        double top = SystemInfoTop + 2 + SysRowH * 2 + 2;
         var row = new Rect(HorizPad - 4, top, width - HorizPad * 2 + 8, TempRowH);
         _tempChipRect = row;
 
@@ -156,25 +161,20 @@ public partial class OverlayCanvas
         double washAlpha = _hoveredTempChip ? 0.12 : 0;
         if (level == HeatLevel.Throttling)
         {
-            // Throttling breathes (the pulse timer runs while it's on screen), still under reduced motion.
+            // Throttling breathes (the pulse timer runs while it's on screen, at the slower heat rate).
             washAlpha += 0.10 + 0.12 * Pulse.Intensity();
-            _anySpinnerThisFrame = true;
+            _anyHeatThisFrame = true;
         }
         if (washAlpha > 0) OverlayDraw.Panel(ctx, row, OverlayDraw.Brush(color, washAlpha), null, 5);
 
         double midY = top + TempRowH / 2;
         OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, MutedBrush), HorizPad, midY);
 
-        // Reading at the right, the sensor's short label just before it.
-        double right = width - HorizPad;
+        // Reading at the right, in the bars' percentage column.
         var value = OverlayDraw.Text(_chipValueText, 12, OverlayDraw.Brush(color), FontWeight.Bold);
-        OverlayDraw.TextLeftMid(ctx, value, right - value.Width, midY);
-        double labelRight = right - value.Width - 5;
-        var label = OverlayDraw.Text(OverlayDraw.Truncate(_chipLabelText, 9.5, Math.Max(0, TempValueW - value.Width - 5)), 9.5, MutedBrush);
-        OverlayDraw.TextLeftMid(ctx, label, labelRight - label.Width, midY);
+        OverlayDraw.TextLeftMid(ctx, value, width - HorizPad - value.Width, midY);
 
-        var graph = new Rect(HorizPad + 46, top + 3, Math.Max(0, right - TempValueW - 6 - (HorizPad + 46)), TempRowH - 6);
-        DrawTemperatureGraph(ctx, graph, color);
+        DrawTemperatureGraph(ctx, SysGraphRect(width, top), color);
     }
 
     // The graph's colour at a temperature: the theme's own heat hues (cool, normal, warm, hot) blended between anchor
@@ -213,19 +213,36 @@ public partial class OverlayCanvas
             ctx.DrawGeometry(_tempFill, null, area);
             ctx.DrawGeometry(null, _tempEdgePen, line);
             DrawSparks(ctx, r, fire);
-            if (!Pulse.ReduceMotion) _anySpinnerThisFrame = true;
+            if (!Pulse.ReduceMotion) _anyHeatThisFrame = true;
             return;
         }
         ctx.DrawGeometry(_tempFill, null, _tempArea!);
         ctx.DrawGeometry(null, _tempEdgePen, _tempLine!);
     }
 
-    // The readings spread across the whole width (wide at first, tightening until the ten-minute window is full), the
-    // colour brushes for this rectangle's height, and the still edge.
+    // The readings across the row on the time axis (wide at first, tightening until the fifteen-minute window is full),
+    // the colour brushes for this rectangle's height, and the still edge.
     private void BuildTemperatureGeometry(Rect r)
     {
-        _tempCols = TemperatureHistory.Columns(_tempSmoothed, Math.Max(2, (int)Math.Round(r.Width) + 1));
-        _tempTops = new double[_tempCols.Length];
+        _tempCols = TimelineAxis.Columns(_tempAges, _tempSmoothed, Math.Max(2, (int)Math.Round(r.Width) + 1), _tempCols);
+        if (_tempTops.Length != _tempCols.Length) _tempTops = new double[_tempCols.Length];
+        // The brushes depend only on the rectangle, the vertical range and the theme: rebuilt only when one changes.
+        if (_tempBrushRect != r || _tempBrushRange != _tempRange || !ReferenceEquals(_tempBrushTheme, Palette.Active))
+            BuildTemperatureBrushes(r);
+        (_tempArea, _tempLine) = TemperatureEdge(r, 0, null);
+        _tempGeometryRect = r;
+        _tempGeometryVersion = _tempSeriesVersion;
+    }
+
+    private Rect _tempBrushRect;
+    private (double, double) _tempBrushRange;
+    private object? _tempBrushTheme;
+
+    private void BuildTemperatureBrushes(Rect r)
+    {
+        _tempBrushRect = r;
+        _tempBrushRange = _tempRange;
+        _tempBrushTheme = Palette.Active;
         var (lo, hi) = _tempRange;
         var fill = new GradientStops();
         var edge = new GradientStops();
@@ -242,9 +259,6 @@ public partial class OverlayCanvas
         _tempFill = new LinearGradientBrush { StartPoint = start, EndPoint = end, GradientStops = fill };
         _tempEdgePen = new Pen(new LinearGradientBrush { StartPoint = start, EndPoint = end, GradientStops = edge }, 1.3,
             lineJoin: PenLineJoin.Round);
-        (_tempArea, _tempLine) = TemperatureEdge(r, 0, null);
-        _tempGeometryRect = r;
-        _tempGeometryVersion = _tempSeriesVersion;
     }
 
     // The fill and its edge from the per-column readings; with a fire threshold, lifted by FireEdge at this moment. The
@@ -284,7 +298,8 @@ public partial class OverlayCanvas
     {
         if (Pulse.ReduceMotion) { _sparkCount = 0; return; }
         long now = Environment.TickCount64;
-        double dt = _fireLastTick == 0 ? 0 : Math.Min(0.1, (now - _fireLastTick) / 1000.0);
+        // Capped above the heat frame interval (HeatFrameMs), so sparks keep their speed at the slower frame rate.
+        double dt = _fireLastTick == 0 ? 0 : Math.Min(0.25, (now - _fireLastTick) / 1000.0);
         _fireLastTick = now;
         var (lo, hi) = _tempRange;
         int n = _tempCols.Length;

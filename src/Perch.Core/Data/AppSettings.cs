@@ -419,7 +419,12 @@ internal sealed class AppSettings
     public bool ShowSessionMetrics       { get; set; }
     public bool IncludeSubprocessMetrics { get; set; }
 
-    // Temperature row on the system metrics strip, under CPU and RAM with a graph of the last ten minutes (it was a
+    // How the system strip draws CPU and RAM: false = simple bars (the default), true = timelines of the last
+    // fifteen minutes, drawn like the temperature row's graph but over a fixed 0–100% range. Also switched from the strip's
+    // right-click menu.
+    public bool SystemMetricsTimeline { get; set; }
+
+    // Temperature row on the system metrics strip, under CPU and RAM with a graph of the last fifteen minutes (it was a
     // chip beside the bars until the feedback round after SM6). Only shows while ShowSystemMetrics is on and at least
     // one sensor reads; on by default so turning the strip on brings it.
     //  • SensorLabels          — the user's own name for a sensor, keyed by TemperatureReading.Id.

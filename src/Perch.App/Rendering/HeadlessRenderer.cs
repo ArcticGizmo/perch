@@ -268,6 +268,7 @@ internal static class HeadlessRenderer
         roostProbe.SetShowRoostButton(false);
         RenderControl(roostProbe, Path.Combine(outDir, "overlay_roost_off_1x.png"), 96);
         BenchOverlayPaint();
+        BenchSystemStrip();
 
         // A roster too long for its monitor (docs/session-list-scroll-testing.md): the rows become a scrolling
         // viewport with a thumb, and cues count the sessions waiting on you that are scrolled out of view.
@@ -627,6 +628,19 @@ internal static class HeadlessRenderer
             tempProbe.UpdateSensors(sensorSnap with { AtUtc = DateTime.UtcNow.AddSeconds(1) });
             RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1x.png"), 96);
             if (name is "warm" or "hot") RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1.5x.png"), 144);
+        }
+
+        // The system strip in timeline mode: CPU and RAM as fifteen-minute graphs over 0-100%, with and without the
+        // temperature row under them, plus a young timeline with a single reading (a level tick).
+        foreach (var (name, withTemp, history) in new (string, bool, int)[] { ("timeline", true, 450), ("timeline_notemp", false, 450), ("timeline_5min", true, 150), ("timeline_early", true, 1) })
+        {
+            var tlProbe = new OverlayCanvas();
+            tlProbe.Update([]);
+            tlProbe.SetSystemMetricsTimeline(true);
+            foreach (var m in SampleData.SystemMetricsHistory().TakeLast(history)) tlProbe.UpdateSystemMetrics(m.Metrics, m.AtUtc);
+            if (withTemp) foreach (var reading in SampleData.SensorHistory(80)) tlProbe.UpdateSensors(reading);
+            RenderControl(tlProbe, Path.Combine(outDir, $"overlay_sysmetrics_{name}_1x.png"), 96);
+            if (name == "timeline") RenderControl(tlProbe, Path.Combine(outDir, $"overlay_sysmetrics_{name}_1.5x.png"), 144);
         }
 
         // This machine's real sensors, through the platform reader: proves the PDH/NVML/IOCTL interop on this head.
@@ -2287,6 +2301,85 @@ internal static class HeadlessRenderer
         });
         Console.WriteLine($"  draw calls only (1x1 target): {record.Ms:N2} ms, {record.Kb:N1} KB/frame; " +
                           $"measure pass: {measure.Ms:N2} ms, {measure.Kb:N1} KB/frame");
+    }
+
+    // With PERCH_BENCH=1: what the system metrics strip costs. The samplers' reads (what each 2 s metrics tick and 5 s
+    // sensor tick does, timed and as CPU time), then the canvas: a still frame in each mode, a frame after a new reading
+    // (the CPU/RAM or temperature graph rebuilds over a full fifteen minutes), and a burning temperature frame (rebuilt every
+    // frame). Each figure is turned into a share of one core at the rate it actually happens.
+    private static void BenchSystemStrip()
+    {
+        if (Environment.GetEnvironmentVariable("PERCH_BENCH") != "1") return;
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        (double WallMs, double CpuMs) Cost(int n, Action a)
+        {
+            for (int i = 0; i < Math.Min(3, n); i++) a();
+            proc.Refresh();
+            var cpu0 = proc.TotalProcessorTime;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < n; i++) a();
+            double wall = sw.Elapsed.TotalMilliseconds / n;
+            proc.Refresh();
+            return (wall, (proc.TotalProcessorTime - cpu0).TotalMilliseconds / n);
+        }
+        static string Core(double cpuMs, double perSecond) => $"{cpuMs * perSecond / 10:0.000}% of a core";
+
+        var metrics = PlatformServices.SystemMetrics;
+        var tick = Cost(2000, () => { metrics.ReadCpuTimes(); metrics.ReadMemory(); });
+        Console.WriteLine($"system strip bench: metrics tick (CPU times + memory) {tick.WallMs * 1000:N1} us wall, " +
+                          $"{tick.CpuMs * 1000:N1} us CPU -> {Core(tick.CpuMs, 0.5)} at 2 s");
+        var reader = PlatformServices.SensorReader;
+        // Enough reads that the process CPU clock (15.6 ms ticks on Windows) resolves them.
+        var plain = Cost(300, () => reader.Read(includeDisks: false));
+        var disks = Cost(60, () => reader.Read(includeDisks: true));
+        // The overlay's demand reads disks every 6th tick (30 s).
+        double sensorCpu = (Math.Max(plain.CpuMs, plain.WallMs) * 5 + Math.Max(disks.CpuMs, disks.WallMs)) / 6;
+        Console.WriteLine($"  sensor tick (overlay demand): {plain.WallMs:N2} ms wall / {plain.CpuMs:N2} ms CPU, with disks " +
+                          $"{disks.WallMs:N2} ms / {disks.CpuMs:N2} ms -> at most {Core(sensorCpu, 0.2)} at 5 s");
+
+        var canvas = new OverlayCanvas();
+        canvas.Update([]);
+        canvas.SetSystemMetricsTimeline(true);
+        var history = SampleData.SystemMetricsHistory();
+        foreach (var m in history) canvas.UpdateSystemMetrics(m.Metrics, m.AtUtc);
+        foreach (var r in SampleData.SensorHistory(80)) canvas.UpdateSensors(r);
+        canvas.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        canvas.Arrange(new Rect(canvas.DesiredSize));
+        using var tiny = new RenderTargetBitmap(new PixelSize(1, 1), new Vector(96, 96));
+        using var full = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(canvas.DesiredSize.Width),
+            (int)Math.Ceiling(canvas.DesiredSize.Height)), new Vector(96, 96));
+        (double Ms, double Kb) Frame(int n, RenderTargetBitmap target, Action? before = null)
+        {
+            for (int i = 0; i < 10; i++) { before?.Invoke(); target.Render(canvas); }
+            long b0 = GC.GetAllocatedBytesForCurrentThread();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < n; i++) { before?.Invoke(); target.Render(canvas); }
+            return (sw.Elapsed.TotalMilliseconds / n, (GC.GetAllocatedBytesForCurrentThread() - b0) / n / 1024.0);
+        }
+        var still = Frame(300, full);
+        var stillCode = Frame(300, tiny);
+        canvas.SetSystemMetricsTimeline(false);
+        var simple = Frame(300, full);
+        var simpleCode = Frame(300, tiny);
+        canvas.SetShowSystemMetrics(false);
+        var none = Frame(300, tiny);
+        canvas.SetShowSystemMetrics(true);
+        canvas.SetSystemMetricsTimeline(true);
+        Frame(5, full);
+        var at = history[^1].AtUtc;
+        var last = history[^1].Metrics;
+        var reading = Frame(300, tiny, () => { at = at.AddSeconds(2); canvas.UpdateSystemMetrics(last, at); });
+        var sensorAt = DateTime.UtcNow.AddMinutes(1);
+        var tempReading = Frame(100, tiny, () => { sensorAt = sensorAt.AddSeconds(5); canvas.UpdateSensors(SampleData.Sensors(80) with { AtUtc = sensorAt }); });
+        Console.WriteLine($"  still frame: timeline {still.Ms:N2} ms ({stillCode.Ms:N2} ms draw calls), {stillCode.Kb:N1} KB; " +
+                          $"simple bars {simple.Ms:N2} ms, {simpleCode.Kb:N1} KB; strip off {none.Kb:N1} KB (the rest of the canvas)");
+        Console.WriteLine($"  new CPU+RAM reading (both graphs rebuilt over {MetricHistory.Capacity} readings): {reading.Ms:N2} ms, " +
+                          $"{reading.Kb:N1} KB -> {Core(reading.Ms, 0.5)} at 2 s");
+        Console.WriteLine($"  new temperature reading (graph rebuilt over {TemperatureHistory.Capacity}): {tempReading.Ms:N2} ms, " +
+                          $"{tempReading.Kb:N1} KB -> {Core(tempReading.Ms, 0.2)} at 5 s");
+        canvas.SetTemperatureFire(70);   // past the threshold: the edge and sparks rebuild every frame
+        var burning = Frame(300, tiny);
+        Console.WriteLine($"  burning temperature frame: {burning.Ms:N2} ms, {burning.Kb:N1} KB (per-frame while it burns)");
     }
 
     // A spread of marker kinds across a 5-minute scene, so the timeline shows each tick colour.

@@ -9,6 +9,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.30] - 2026-12-15
+
+- CPU and RAM as timelines, switched from the strip's right-click menu
+- Simple bars stay the default (the graphs are opt-in)
+- Graphs cover fifteen minutes, up from ten
+- Temperature row drops the sensor code (nobody knew what TS1P was)
+- Temperature graph lines up with the bars
+- Hot-graph flames at half the frame rate (Perch was fanning the fire it reports)
+
+---
+
 ## [v0.6.29] - 2026-12-15
 
 - Temperature row on the overlay, with a ten-minute heat graph

@@ -924,9 +924,14 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
     }
 
     /// <summary>Feeds the latest whole-machine CPU/RAM reading (on the UI thread) and repaints the strip.</summary>
-    internal void UpdateSystemMetrics(SystemMetrics metrics)
+    internal void UpdateSystemMetrics(SystemMetrics metrics) => UpdateSystemMetrics(metrics, DateTime.UtcNow);
+
+    /// <summary>As <see cref="UpdateSystemMetrics(SystemMetrics)"/>, for a reading taken at <paramref name="atUtc"/>
+    /// (the render harness and preview feed timed sample history).</summary>
+    internal void UpdateSystemMetrics(SystemMetrics metrics, DateTime atUtc)
     {
         _sysMetrics = metrics;
+        RecordSystemMetrics(metrics, atUtc);
         if (_showSystemMetrics || _showSessionMetrics) InvalidateVisual();
     }
 
@@ -1914,6 +1919,7 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
     {
         _anyMismatchThisFrame = false;
         _anySpinnerThisFrame = false;
+        _anyHeatThisFrame = false;
         Draw(ctx, Bounds.Width);
         UpdatePulseTimer();
         UpdateTickTimer();
@@ -2230,9 +2236,17 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
     {
         bool has = _sysMetrics.HasData;
         double top = SystemInfoTop + 2;
-        double barsRight = SysBarsRight(width);
-        DrawSysBar(ctx, barsRight, top,                "CPU", has ? _sysMetrics.CpuPercent : null);
-        DrawSysBar(ctx, barsRight, top + BarRowHeight, "RAM", has ? _sysMetrics.RamPercent : null);
+        if (_sysTimeline)
+        {
+            DrawSysTimeline(ctx, width, top,            "CPU", has ? _sysMetrics.CpuPercent : null, _cpuTimeline);
+            DrawSysTimeline(ctx, width, top + TempRowH, "RAM", has ? _sysMetrics.RamPercent : null, _ramTimeline);
+        }
+        else
+        {
+            double barsRight = SysBarsRight(width);
+            DrawSysBar(ctx, barsRight, top,                "CPU", has ? _sysMetrics.CpuPercent : null);
+            DrawSysBar(ctx, barsRight, top + BarRowHeight, "RAM", has ? _sysMetrics.RamPercent : null);
+        }
         DrawTemperatureChip(ctx, width);
 
         // A thin grey rule separating the system strip from the usage strip below — only when the usage strip
@@ -3341,24 +3355,29 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
 
     // Runs a ~17fps repaint only while a mismatch outline or a sprig spinner is on screen (see _anyMismatchThisFrame,
     // _anySpinnerThisFrame) and motion is allowed, so the pulse animates without spinning a timer when nothing is
-    // wrong (or when both hold still under reduced motion). Mirrors UpdateTickTimer.
+    // wrong (or when both hold still under reduced motion). Mirrors UpdateTickTimer. When only the temperature row's
+    // fire or throttling wash wants frames (_anyHeatThisFrame), it ticks at the slower HeatFrameMs instead.
     //
     // It also stops once the overlay can't be seen (hidden, minimised, detached): no frame is painted then, so
     // _anyMismatchThisFrame never gets cleared and the timer used to invalidate forever (CP23). The next paint
     // after the overlay reappears restarts it. (Avalonia re-renders a control whole, so the pulse can't
     // invalidate just the outline; the text caches keep those repaints cheap instead.)
     private DispatcherTimer? _pulseTimer;
+    private const int PulseFrameMs = 60;
     private void UpdatePulseTimer()
     {
         _pulseTimer ??= CreatePulseTimer();
-        bool animate = (_anyMismatchThisFrame || _anySpinnerThisFrame) && !Pulse.ReduceMotion;
+        bool fast = _anyMismatchThisFrame || _anySpinnerThisFrame;
+        bool animate = (fast || _anyHeatThisFrame) && !Pulse.ReduceMotion;
+        var interval = TimeSpan.FromMilliseconds(fast ? PulseFrameMs : HeatFrameMs);
+        if (_pulseTimer.Interval != interval) _pulseTimer.Interval = interval;
         if (animate && !_pulseTimer.IsEnabled) _pulseTimer.Start();
         else if (!animate && _pulseTimer.IsEnabled) _pulseTimer.Stop();
     }
 
     private DispatcherTimer CreatePulseTimer()
     {
-        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(PulseFrameMs) };
         t.Tick += (_, _) =>
         {
             if (!OnScreen())
@@ -5325,7 +5344,10 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         if (overSystemStrip)
         {
             items.Add(MenuItem("Analyse resource usage…", () => ResourceAnalysisRequested?.Invoke()));
+            items.Add(new Separator());
+            AddSysModeMenuItems(items);
             AddTemperatureMenuItems(items);
+            items.Add(new Separator());
             items.Add(MenuItem("Hide system metrics", () => SystemMetricsToggleRequested?.Invoke(false)));
         }
         if (InUsageStrip(p))
