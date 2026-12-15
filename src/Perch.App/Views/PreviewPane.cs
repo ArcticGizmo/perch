@@ -33,7 +33,7 @@ internal sealed class PreviewPane : Border
         // uses, so every glyph a setting can toggle is present to be shown or hidden.
         _canvas.Update(SampleData.Sessions());
         _canvas.UpdateUsage(SampleData.OrgUsages());
-        _canvas.UpdateSystemMetrics(SampleData.SystemMetrics());
+        foreach (var m in SampleData.SystemMetricsHistory()) _canvas.UpdateSystemMetrics(m.Metrics, m.AtUtc);
         foreach (var reading in SampleData.SensorHistory()) _canvas.UpdateSensors(reading);
         _canvas.UpdateSessionMetrics(SampleData.SessionMetrics());
         _canvas.SetDaemonWorkers(SampleData.DaemonWorkers());

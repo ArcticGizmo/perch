@@ -69,15 +69,25 @@ public sealed class TemperatureHistoryTests
     }
 
     [Fact]
-    public void Readings_spread_across_every_column_easing_between_them()
+    public void Timed_series_carries_each_readings_age_before_the_newest()
     {
-        var c = TemperatureHistory.Columns([60, 80], 5);
-        Assert.Equal(60, c[0]);
-        Assert.Equal(70, c[2], 6);              // halfway
-        Assert.Equal(80, c[4]);
-        Assert.True(c[1] - 60 < 70 - c[1]);     // eased: slow out of the first reading
-        Assert.Empty(TemperatureHistory.Columns([60], 5));
-        Assert.Equal(121, TemperatureHistory.Columns(new double[120], 121).Length);
+        var h = new TemperatureHistory();
+        h.Add(Read(0, 70, 40));
+        h.Add(Read(5, 72, 41));
+        h.Add(Read(15, 74, 42));
+        var (ages, values) = h.Timed(null, []);
+        Assert.Equal([15, 10, 0], ages);
+        Assert.Equal([70, 72, 74], values);
+    }
+
+    [Fact]
+    public void Readings_older_than_the_window_are_dropped()
+    {
+        var h = new TemperatureHistory();
+        h.Add(Read(0, 70, 40));
+        h.Add(Read(10, 71, 40));
+        h.Add(Read(11 + (int)Perch.Data.TimelineAxis.WindowSeconds, 72, 40));   // the row was off for the whole window
+        Assert.Equal([72], h.Series(null, []));
     }
 
     [Fact]

@@ -3,15 +3,17 @@ using Perch.Platform;
 namespace Perch.Data.Sensors;
 
 /// <summary>
-/// The last few minutes of sensor readings, for the overlay's temperature row graph. Keeps whole readings (every
+/// The last fifteen minutes of sensor readings, for the overlay's temperature row graph (drawn on
+/// <see cref="TimelineAxis"/>). Keeps whole readings (every
 /// plausible sensor, hidden ones included) so hiding a sensor or switching the row's sensor redraws the past from what
 /// was read, rather than starting the line again. Pure; the canvas computes a series when data or preferences change,
 /// never while painting.
 /// </summary>
 public sealed class TemperatureHistory
 {
-    /// <summary>Ten minutes at the sensor sampler's 5 s interval.</summary>
-    public const int Capacity = 120;
+    /// <summary>The time axis's fifteen-minute window at the sensor sampler's 5 s interval. Readings older than the window
+    /// (sampling paused while the row was off) are dropped too.</summary>
+    public const int Capacity = (int)(TimelineAxis.WindowSeconds / 5);
 
     private readonly Queue<(DateTime At, IReadOnlyList<TemperatureReading> Temps)> _reads = new();
 
@@ -25,31 +27,39 @@ public sealed class TemperatureHistory
         if (temps.Count == 0) return;
         if (_reads.Count > 0 && _reads.Last().At >= snapshot.AtUtc) return;
         _reads.Enqueue((snapshot.AtUtc, temps));
-        while (_reads.Count > Capacity) _reads.Dequeue();
+        var oldest = snapshot.AtUtc.AddSeconds(-TimelineAxis.WindowSeconds);
+        while (_reads.Count > Capacity || _reads.Peek().At < oldest) _reads.Dequeue();
     }
 
     /// <summary>The row's line, oldest first: the chosen sensor's readings, or (null, or a sensor that's gone or hidden)
     /// the hottest visible sensor at each read, the same pick <see cref="ThermalZones.ChipReading"/> makes now. A read
     /// without the chosen sensor is skipped.</summary>
-    public IReadOnlyList<double> Series(string? sensorId, IReadOnlyCollection<string> hidden)
+    public IReadOnlyList<double> Series(string? sensorId, IReadOnlyCollection<string> hidden) => Timed(sensorId, hidden).Values;
+
+    /// <summary><see cref="Series"/> with each reading's age: seconds before the series' newest reading, so falling to
+    /// 0, the shape <see cref="TimelineAxis.Columns"/> takes.</summary>
+    public (double[] Ages, double[] Values) Timed(string? sensorId, IReadOnlyCollection<string> hidden)
     {
         bool chosen = !string.IsNullOrEmpty(sensorId) && !hidden.Contains(sensorId)
                       && _reads.Any(r => r.Temps.Any(t => t.Id == sensorId));
+        var at = new List<DateTime>(_reads.Count);
         var series = new List<double>(_reads.Count);
-        foreach (var (_, temps) in _reads)
+        foreach (var (when, temps) in _reads)
         {
             if (chosen)
             {
                 foreach (var t in temps)
-                    if (t.Id == sensorId) { series.Add(t.Celsius); break; }
+                    if (t.Id == sensorId) { at.Add(when); series.Add(t.Celsius); break; }
                 continue;
             }
             double max = double.NaN;
             foreach (var t in temps)
                 if (!hidden.Contains(t.Id) && (double.IsNaN(max) || t.Celsius > max)) max = t.Celsius;
-            if (!double.IsNaN(max)) series.Add(max);
+            if (!double.IsNaN(max)) { at.Add(when); series.Add(max); }
         }
-        return series;
+        var ages = new double[at.Count];
+        for (int i = 0; i < ages.Length; i++) ages[i] = (at[^1] - at[i]).TotalSeconds;
+        return (ages, series.ToArray());
     }
 
     /// <summary>The graph's vertical range for a series. The fill is a bed under the line, so there's room below the
@@ -71,33 +81,19 @@ public sealed class TemperatureHistory
 
     /// <summary>Each reading blended with its two neighbours either side (weights 1 4 6 4 1), so the fill flows from
     /// column to column instead of stepping. The ends repeat their edge reading.</summary>
-    public static double[] Smooth(IReadOnlyList<double> series)
+    public static double[] Smooth(IReadOnlyList<double> series) => Smooth(series, new double[series.Count]);
+
+    /// <summary><see cref="Smooth(IReadOnlyList{double})"/> into the first <c>series.Count</c> slots of
+    /// <paramref name="result"/> (a reused buffer), which it returns.</summary>
+    public static double[] Smooth(IReadOnlyList<double> series, double[] result)
     {
         int n = series.Count;
-        var result = new double[n];
         ReadOnlySpan<int> w = [1, 4, 6, 4, 1];
         for (int i = 0; i < n; i++)
         {
             double sum = 0;
             for (int k = -2; k <= 2; k++) sum += series[Math.Clamp(i + k, 0, n - 1)] * w[k + 2];
             result[i] = sum / 16;
-        }
-        return result;
-    }
-
-    /// <summary>The reading at each of <paramref name="columns"/> pixel columns: the readings spread evenly from the first
-    /// column to the last, eased (cosine) between neighbours. Empty for fewer than two readings.</summary>
-    public static double[] Columns(IReadOnlyList<double> smoothed, int columns)
-    {
-        int n = smoothed.Count;
-        if (n < 2 || columns < 2) return [];
-        var result = new double[columns];
-        for (int x = 0; x < columns; x++)
-        {
-            double p = (double)x / (columns - 1) * (n - 1);
-            int i = Math.Min(n - 2, (int)p);
-            double e = (1 - Math.Cos((p - i) * Math.PI)) / 2;
-            result[x] = smoothed[i] * (1 - e) + smoothed[i + 1] * e;
         }
         return result;
     }

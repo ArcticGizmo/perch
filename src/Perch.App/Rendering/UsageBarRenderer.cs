@@ -23,7 +23,7 @@ internal static class UsageBarRenderer
     /// <paramref name="valueText"/>, when supplied, replaces the right-column percentage with an arbitrary
     /// caption (the spend bar's dollar figure) — the fill still tracks <paramref name="percent"/>.
     /// </summary>
-    private static readonly string[] PercentLabels = Enumerable.Range(0, 101).Select(i => $"{i}%").ToArray();
+    internal static readonly string[] PercentLabels = Enumerable.Range(0, 101).Select(i => $"{i}%").ToArray();
 
     public static void Draw(
         DrawingContext ctx, double left, double right, double midY,
