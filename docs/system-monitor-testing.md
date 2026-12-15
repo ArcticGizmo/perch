@@ -189,3 +189,16 @@ Feedback round 3:
 |---|---|---|---|
 | 1 | Live, with a few idle Claude sessions open and a busy machine | Sessions missing from "What's using it now" | Each session has a "Session · <folder>" row (after the busiest 12); "+N more applications" at the bottom opens the rest and **Show fewer** closes them |
 | 2 | Sensor column with the kitchen thermometer and weather report on | Emoji slanted with the italic text | Text italic, emoji upright |
+
+Feedback round 4: icons and search. Verified: `LiveSummaryTests` (filter), the window probe (box in the heading row,
+icons arriving through the worker), and a render primed with this machine's real icons and a "claude" search.
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Open Live | Coloured swatch, then the name | Swatch, then the program's icon (Chrome, Edge, Teams, MSBuild…), filling in within a second of opening; a generic square for anything without one (Memory Compression, `vmmemWSL`) |
+| 2 | Look at a terminal Claude session's row, then a session Perch runs (a session window) | No icon | The Claude mark for the terminal one; the Perch bird for the Perch one |
+| 3 | Open a group | Process names | Each process with its own icon |
+| 4 | Type `claude` in the search box (or Ctrl+F, then type) | n/a | Only matching groups; sessions whose name matches stay whole; groups matched through some processes open on just those, "3 of 14"; past "+N more" too |
+| 5 | Type a pid from Task Manager | n/a | That one process, in its group |
+| 6 | Esc in the box, or clear it | n/a | The full list back |
+| 7 | Type something that matches nothing | n/a | "Nothing running matches “…”." |

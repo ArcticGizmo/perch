@@ -58,6 +58,37 @@ public sealed class LiveSummaryTests
     }
 
     [Fact]
+    public void Search_keeps_matching_groups_whole_and_narrows_the_rest_to_matching_processes()
+    {
+        var b = new RecordingBuilder();
+        int chrome = b.Proc(10, 1, "chrome.exe");
+        int code = b.Proc(20, 1, "Code.exe");
+        int claude = b.Proc(500, 1, "claude.exe");
+        int vitest = b.Proc(501, 500, "node.exe", "node vitest/suppress-warnings.cjs");
+        int other = b.Proc(502, 500, "conhost.exe");
+        b.Session(500, "perch");
+        b.Repeat(3, _ => b.Tick(10, 4 * GB, (chrome, 1, GB), (code, 1, GB), (claude, 1, MB), (vitest, 5, MB), (other, 0, MB)));
+        var all = LiveSummary.Build(b.Analyse())!;
+        var groups = all.Groups.Concat(all.MoreGroups).ToList();
+
+        Assert.Same(groups, LiveSummary.Filter(groups, "  "));                     // blank: everything, as is
+
+        var byName = LiveSummary.Filter(groups, "CHROME");                          // a group's name: the whole group
+        Assert.Equal("Chrome", Assert.Single(byName).Group.Label);
+        Assert.Null(byName[0].FilteredFrom);
+
+        var byCommand = Assert.Single(LiveSummary.Filter(groups, "vitest"));        // a command line: just that process
+        Assert.Equal("Session · perch", byCommand.Group.Label);
+        Assert.Equal(3, byCommand.FilteredFrom);
+        var proc = Assert.Single(byCommand.Procs);
+        Assert.Equal(501, proc.Proc.Pid);
+        Assert.Equal(0, proc.Depth);                                                // flattened
+
+        Assert.Equal(502, Assert.Single(Assert.Single(LiveSummary.Filter(groups, "502")).Procs).Proc.Pid);   // a pid
+        Assert.Empty(LiveSummary.Filter(groups, "nothing-like-this"));
+    }
+
+    [Fact]
     public void Idle_sessions_always_get_a_row_and_the_rest_wait_behind_more()
     {
         var b = new RecordingBuilder(totalRam: 64 * GB);

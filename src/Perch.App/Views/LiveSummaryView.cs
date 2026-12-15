@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Perch.Avalonia.Rendering;
+using Perch.Avalonia.Services;
 using Perch.Avalonia.Theming;
 using Perch.Data.Resources;
 
@@ -149,6 +150,7 @@ internal sealed class LiveSummaryView : Control
 
         if (_summary is not { } s)
         {
+            SearchSlot = default;   // no list yet, so no search box
             var intro = Wrapped(Placeholder ?? "", 13, Palette.MutedBrush, inner);
             ctx?.DrawText(intro, new Point(Pad, y));
             return y + intro.Height + Pad;
@@ -353,16 +355,20 @@ internal sealed class LiveSummaryView : Control
         var caption = OverlayDraw.Text("What's using it now", 14, Palette.TitleBrush, FontWeight.Bold);
         double memX = width - Pad - MemValueW - 8 - SparkW;
         double cpuX = memX - 20 - CpuValueW - 8 - SparkW;
+        // The heading row leaves room for the search box the host places in SearchSlot.
+        double headH = Math.Max(caption.Height, SearchH);
+        double searchX = Pad + caption.Width + 18;
+        SearchSlot = new Rect(searchX, y + (headH - SearchH) / 2, Math.Max(0, Math.Min(280, cpuX - 24 - searchX)), SearchH);
         if (ctx is not null)
         {
-            ctx.DrawText(caption, new Point(Pad, y));
+            ctx.DrawText(caption, new Point(Pad, y + (headH - caption.Height) / 2));
             var cpuCap = OverlayDraw.Text("CPU", SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
             var memCap = OverlayDraw.Text("MEMORY", SmallSize, Palette.MutedBrush, FontWeight.SemiBold);
-            double capY = y + caption.Height - cpuCap.Height;
+            double capY = y + (headH + caption.Height) / 2 - cpuCap.Height;
             ctx.DrawText(cpuCap, new Point(cpuX, capY));
             ctx.DrawText(memCap, new Point(memX, capY));
         }
-        y += caption.Height + 8;
+        y += headH + 8;
 
         if (s.Groups.Count == 0)
         {
@@ -373,16 +379,26 @@ internal sealed class LiveSummaryView : Control
 
         double rowH = OverlayDraw.Text("Ag", Size, Palette.FgBrush).Height + 14;
         double procH = OverlayDraw.Text("Ag", SmallSize, Palette.FgBrush).Height + 6;
-        // The busiest groups and every Claude session; the rest behind "+N more applications".
+        // The busiest groups and every Claude session; the rest behind "+N more applications". A search looks
+        // through all of them.
+        bool filtering = !string.IsNullOrWhiteSpace(Filter);
         bool allGroups = _showAll.Contains(MoreGroupsKey);
-        var groups = allGroups ? s.Groups.Concat(s.MoreGroups).ToList() : s.Groups;
+        IReadOnlyList<LiveGroupRow> groups = filtering ? LiveSummary.Filter(s.Groups.Concat(s.MoreGroups), Filter)
+            : allGroups ? s.Groups.Concat(s.MoreGroups).ToList() : s.Groups;
+        if (groups.Count == 0)
+        {
+            var none = OverlayDraw.Text($"Nothing running matches “{Filter!.Trim()}”.", Size, Palette.MutedBrush);
+            ctx?.DrawText(none, new Point(Pad, y));
+            return y + none.Height;
+        }
         double cpuMax = Math.Max(25, groups.Max(g => g.CpuSeries.Count > 0 ? g.CpuSeries.Max() : 0));
         long memMax = Math.Max(1, groups.Max(g => g.MemorySeries.Count > 0 ? g.MemorySeries.Max() : 0));
 
         foreach (var g in groups)
         {
             var row = new Rect(0, y, width, rowH);
-            bool open = _expanded.Contains(g.Group.Key);
+            // A group a search matched only through some processes opens on them.
+            bool open = _expanded.Contains(g.Group.Key) || g.FilteredFrom is not null;
             if (ctx is not null)
             {
                 bool culprit = g.Group.Key == s.Verdict.GroupKey;
@@ -394,16 +410,18 @@ internal sealed class LiveSummaryView : Control
                 var color = GroupColor(g.Group.Key);
                 OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text(open ? "▾" : "▸", Size, Palette.MutedBrush), Pad, mid);
                 OverlayDraw.Panel(ctx, new Rect(Pad + 14, mid - 5, 12, 10), OverlayDraw.Brush(color), null, 2);
-                string label = g.Procs.Count > 1 ? $"{g.Group.Label}  ·  {g.Procs.Count}" : g.Group.Label;
-                double labelW = Math.Max(60, cpuX - 16 - (Pad + 34));
+                DrawIcon(ctx, GroupIcon(g), Pad + 32, mid, 15);
+                string label = g.FilteredFrom is { } all ? $"{g.Group.Label}  ·  {g.Procs.Count} of {all}"
+                    : g.Procs.Count > 1 ? $"{g.Group.Label}  ·  {g.Procs.Count}" : g.Group.Label;
+                double labelW = Math.Max(60, cpuX - 16 - (Pad + LabelX));
                 // The group's GPU use, after its name, when there's any worth saying.
                 var gpu = GpuText(g.GpuMemory, g.GpuPercent) is { } gt ? OverlayDraw.Text(gt, SmallSize, Palette.AccentBrush) : null;
                 if (gpu is not null && labelW > gpu.Width + 80) labelW -= gpu.Width + 12;
                 else gpu = null;
                 var labelText = OverlayDraw.Text(OverlayDraw.Truncate(label, Size, labelW, FontWeight.SemiBold), Size,
                     Palette.FgBrush, FontWeight.SemiBold);
-                OverlayDraw.TextLeftMid(ctx, labelText, Pad + 34, mid);
-                if (gpu is not null) OverlayDraw.TextLeftMid(ctx, gpu, Pad + 34 + labelText.Width + 12, mid);
+                OverlayDraw.TextLeftMid(ctx, labelText, Pad + LabelX, mid);
+                if (gpu is not null) OverlayDraw.TextLeftMid(ctx, gpu, Pad + LabelX + labelText.Width + 12, mid);
 
                 var sparkRect = new Rect(cpuX, mid - 9, SparkW, 18);
                 Sparkline(ctx, sparkRect, g.CpuSeries, cpuMax, color, fill: true);
@@ -431,7 +449,7 @@ internal sealed class LiveSummaryView : Control
             {
                 if (ctx is not null) _procHits.Add((new Rect(0, y, width, procH), p.Proc));
                 if (ctx is not null) PaintProc(ctx, p, y, procH, cpuX, memX, g,
-                    _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent, s.GpuByPid);
+                    _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent, s.GpuByPid, Icons?.For(p.Proc));
                 y += procH;
             }
             if (g.Procs.Count > maxProcs)
@@ -441,9 +459,82 @@ internal sealed class LiveSummaryView : Control
                     _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent);
             y += 4;
         }
-        if (s.MoreGroups.Count > 0)
+        if (s.MoreGroups.Count > 0 && !filtering)
             y = MoreRow(ctx, MoreGroupsKey, allGroups ? "Show fewer" : $"+{s.MoreGroups.Count} more applications", y, width, rowH, Pad + 14);
         return y;
+    }
+
+    // ── Icons and search ───────────────────────────────────────────────────────
+
+    private const double LabelX = 52;   // a group's name, after its chevron, colour swatch and icon
+    private const double SearchH = 28;
+
+    /// <summary>Program icons for the rows (null: every row gets the generic square).</summary>
+    public ProcessIconCache? Icons
+    {
+        get => _icons;
+        set
+        {
+            if (_icons is not null) _icons.Changed -= InvalidateVisual;
+            _icons = value;
+            if (_icons is not null) _icons.Changed += InvalidateVisual;
+        }
+    }
+    private ProcessIconCache? _icons;
+
+    /// <summary>The pids of sessions Perch runs itself: their rows wear the Perch mark instead of Claude's.</summary>
+    public IReadOnlySet<int> PerchSessionPids { get; set; } = new HashSet<int>();
+
+    /// <summary>What the search box holds; blank shows everything.</summary>
+    public string? Filter
+    {
+        get => _filter;
+        set
+        {
+            if (_filter == value) return;
+            _filter = value;
+            InvalidateMeasure();
+            InvalidateVisual();
+        }
+    }
+    private string? _filter;
+
+    /// <summary>Where the search box goes, in the "What's using it now" heading row (set by each measure).</summary>
+    public Rect SearchSlot { get; private set; }
+
+    private static readonly IImage? PerchMark = LoadPerchMark();
+
+    private static IImage? LoadPerchMark()
+    {
+        try { return new global::Avalonia.Media.Imaging.Bitmap(global::Avalonia.Platform.AssetLoader.Open(new Uri("avares://perch/Assets/icon.png"))); }
+        catch { return null; }
+    }
+
+    // Perch's own processes and the sessions it runs wear the Perch mark; any other group its first process's icon
+    // that has one (a group led by the kernel, say, falls through to the next).
+    private IImage? GroupIcon(LiveGroupRow g)
+    {
+        if (g.Group.Kind == ResourceGroupKind.Perch) return PerchMark;
+        if (g.Group.Kind == ResourceGroupKind.Session && g.Group.Key.StartsWith("session:", StringComparison.Ordinal)
+            && int.TryParse(g.Group.Key.AsSpan("session:".Length), out var pid) && PerchSessionPids.Contains(pid))
+            return PerchMark;
+        if (_icons is null) return null;
+        foreach (var p in g.Procs.Take(3))
+            if (_icons.For(p.Proc) is { } icon) return icon;
+        return null;
+    }
+
+    // The icon, or a generic square where there's none (yet).
+    private static void DrawIcon(DrawingContext ctx, IImage? icon, double x, double mid, double size)
+    {
+        var r = new Rect(x, mid - size / 2, size, size);
+        if (icon is not null)
+        {
+            ctx.DrawImage(icon, r);
+            return;
+        }
+        var square = r.Deflate(1.5);
+        OverlayDraw.Panel(ctx, square, OverlayDraw.Brush(Palette.Muted, 0.16), OverlayDraw.Pen(OverlayDraw.Brush(Palette.Muted, 0.55), 1), 3);
     }
 
     // ── Inside the WSL VM (SM6) ─────────────────────────────────────────────────
@@ -601,12 +692,14 @@ internal sealed class LiveSummaryView : Control
     }
 
     private static void PaintProc(DrawingContext ctx, BreakdownProc p, double y, double h, double cpuX, double memX,
-        LiveGroupRow group, Color color, IReadOnlyDictionary<int, Perch.Platform.GpuProcessUsage> gpuByPid)
+        LiveGroupRow group, Color color, IReadOnlyDictionary<int, Perch.Platform.GpuProcessUsage> gpuByPid, IImage? icon)
     {
         double mid = y + h / 2;
         double x = Pad + 34 + 14 * p.Depth;
         if (p.Depth > 0)
             ctx.DrawLine(OverlayDraw.Pen(Palette.TreeLineBrush, 1), new Point(x - 10, mid), new Point(x - 4, mid));
+        DrawIcon(ctx, icon, x, mid, 13);
+        x += 18;
         string name = $"{ResourceAnalysis.ToolLabel(p.Proc)} ({p.Proc.Pid})";
         if (gpuByPid.TryGetValue(p.Proc.Pid, out var gpu) && GpuText(gpu.CommittedBytes, gpu.UtilizationPercent) is { } gt)
             name += "  ·  " + gt;

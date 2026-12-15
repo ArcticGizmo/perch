@@ -144,7 +144,7 @@ public sealed class WindowsProcessInspector : IProcessInspector
     {
         var result = new List<MemoryRegion>();
         var names = new Dictionary<long, string?>();   // allocation base → mapped file name
-        var devices = DeviceMap();
+        var devices = DevicePaths.Map();
         long address = 0;
         int guard = 0;
         while (guard++ < 1_000_000 && VirtualQueryEx(h, (IntPtr)address, out var mbi, Marshal.SizeOf<MEMORY_BASIC_INFORMATION>()) != 0)
@@ -181,23 +181,7 @@ public sealed class WindowsProcessInspector : IProcessInspector
     {
         var sb = new StringBuilder(1024);
         if (GetMappedFileNameW(h, address, sb, sb.Capacity) == 0) return null;
-        string path = sb.ToString();
-        foreach (var (device, drive) in devices)
-            if (path.StartsWith(device + "\\", StringComparison.OrdinalIgnoreCase))
-                return drive + path[device.Length..];
-        return path;
-    }
-
-    private static Dictionary<string, string> DeviceMap()
-    {
-        var map = new Dictionary<string, string>();
-        foreach (var drive in Environment.GetLogicalDrives())
-        {
-            string letter = drive.TrimEnd('\\');
-            var sb = new StringBuilder(512);
-            if (QueryDosDeviceW(letter, sb, sb.Capacity) != 0) map[sb.ToString()] = letter;
-        }
-        return map;
+        return DevicePaths.ToDrivePath(sb.ToString(), devices);
     }
 
     private static ulong[] WorkingSet(IntPtr h)
@@ -294,8 +278,6 @@ public sealed class WindowsProcessInspector : IProcessInspector
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr VirtualQueryEx(IntPtr process, IntPtr address, out MEMORY_BASIC_INFORMATION info, int length);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern int QueryDosDeviceW(string deviceName, StringBuilder target, int max);
 
     [DllImport("psapi.dll", SetLastError = true)]
     private static extern bool EnumProcessModulesEx(IntPtr process, [Out] IntPtr[] modules, int cb, out int needed, uint filter);

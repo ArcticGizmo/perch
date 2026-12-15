@@ -42,6 +42,10 @@ public sealed record LiveGroupRow(
 
     /// <summary>What the WSL VM in this group is made of (SM6), when the group holds it and the VM could be read.</summary>
     public VmBreakdown? Vm { get; init; }
+
+    /// <summary>Set when a search matched only some of the group's processes: <see cref="Procs"/> is then just those,
+    /// and this is how many the group has in all.</summary>
+    public int? FilteredFrom { get; init; }
 }
 
 /// <summary>
@@ -177,6 +181,37 @@ public sealed record LiveSummary(
         if (proc is null) return null;
         var sample = group.Procs.First(p => ReferenceEquals(p.Proc, proc)).Sample;
         return VmBreakdown.Build(vm, proc.Name, sample.Memory);
+    }
+
+    // ── Search ──────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The groups a search in "What's using it now" keeps, in their order. A group whose name matches keeps all its
+    /// processes; one that matches only through some of its processes (name, what it runs, command line, service,
+    /// process id) keeps just those, flattened, with <see cref="LiveGroupRow.FilteredFrom"/> set. Case-insensitive
+    /// substring. A blank query keeps everything as it is.
+    /// </summary>
+    public static IReadOnlyList<LiveGroupRow> Filter(IEnumerable<LiveGroupRow> groups, string? query)
+    {
+        var list = groups as IReadOnlyList<LiveGroupRow> ?? groups.ToList();
+        var q = query?.Trim();
+        if (string.IsNullOrEmpty(q)) return list;
+        bool Has(string? text) => text is not null && text.Contains(q, StringComparison.OrdinalIgnoreCase);
+        var result = new List<LiveGroupRow>();
+        foreach (var g in list)
+        {
+            if (Has(g.Group.Label))
+            {
+                result.Add(g);
+                continue;
+            }
+            var procs = g.Procs.Where(p => Has(p.Proc.Name) || Has(ResourceAnalysis.ToolLabel(p.Proc)) || Has(p.Proc.CommandLine)
+                                           || Has(p.Proc.ServiceLabel) || Has(p.Proc.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                .Select(p => p with { Depth = 0 })
+                .ToList();
+            if (procs.Count > 0) result.Add(g with { Procs = procs, FilteredFrom = g.Procs.Count });
+        }
+        return result;
     }
 
     // ── Verdict ─────────────────────────────────────────────────────────────────

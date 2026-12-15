@@ -383,6 +383,18 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
   row (after the top 12, in rank order), and the remaining groups wait behind "+N more applications"
   (`LiveSummary.MoreGroups`). The render harness tags its live run with this machine's real session files.
 - **Upright emoji** in the italic kitchen quips and forecast line (`SensorsPanel.ItalicWithUprightEmoji`).
+- **Program icons** on every group and process row of "What's using it now". The executable comes from
+  `IProcessTable.ReadImagePath`: on Windows `NtQuerySystemInformation(SystemProcessIdInformation)`, which answers for
+  any pid **without opening the process** (156 of 158 here, `lsass` and `services` included; pseudo-processes like
+  `vmmemWSL` and Memory Compression have no file), its NT path turned back into a drive path (`DevicePaths`, shared
+  with the process inspector). The icon is the shell's for that file through `IAppIconProvider` (cached PNG), loaded by
+  `ProcessIconCache`: paint only looks up, misses queue for one background worker, one lookup per executable, failures
+  remembered. No icon → a generic square. A group shows its first process's icon (so a session shows `claude.exe`'s own
+  Claude mark); Perch's own group and the sessions Perch runs (`ClaudeSession.IsPerchControlled`) show the Perch mark.
+- **Search** in the "What's using it now" heading row (a real `TextBox` the `LiveSummaryHost` places in the slot the
+  view leaves; Ctrl+F focuses it, Esc clears): `LiveSummary.Filter`, case-insensitive substring over a group's name and
+  its processes' names, what they run, command lines, services and pids, through every group (past "+N more"). A group
+  matched by name stays whole; one matched only through some processes opens on just those ("3 of 14").
 
 ### Deferred: R6 elevated helper
 

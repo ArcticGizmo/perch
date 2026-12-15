@@ -503,6 +503,54 @@ public sealed class WindowsProcessTable : IProcessTable, IDisposable
     private static extern int NtQuerySystemInformation(int systemInformationClass, IntPtr systemInformation,
         int systemInformationLength, out int returnLength);
 
+    // ── Image path (SystemProcessIdInformation) ────────────────────────────────
+
+    private const int SystemProcessIdInformation = 88;
+    private Dictionary<string, string>? _devices;
+    private long _devicesAt;
+
+    /// <summary>The executable behind a pid from <c>NtQuerySystemInformation(SystemProcessIdInformation)</c>: the
+    /// kernel answers for any process by id, so no handle is opened (protected and other users' processes included).
+    /// The NT path it returns is turned back into a drive path.</summary>
+    public string? ReadImagePath(int pid)
+    {
+        if (pid <= 4 || IntPtr.Size != 8) return null;   // the idle process and the kernel have no image file
+        const int nameBytes = 2048;
+        // SYSTEM_PROCESS_ID_INFORMATION (64-bit): HANDLE ProcessId; UNICODE_STRING ImageName { USHORT Length;
+        // USHORT MaximumLength; (pad) PWSTR Buffer } = 24 bytes, the name buffer ours to supply.
+        IntPtr info = Marshal.AllocHGlobal(24 + nameBytes);
+        try
+        {
+            IntPtr name = info + 24;
+            Marshal.WriteInt64(info, 0, pid);
+            Marshal.WriteInt16(info, 8, 0);
+            Marshal.WriteInt16(info, 10, (short)nameBytes);
+            Marshal.WriteIntPtr(info, 16, name);
+            if (NtQuerySystemInformation(SystemProcessIdInformation, info, 24, out _) != 0) return null;
+            int length = (ushort)Marshal.ReadInt16(info, 8);
+            if (length == 0) return null;
+            string ntPath = Marshal.PtrToStringUni(name, length / 2);
+            lock (_gate)
+            {
+                // Drive letters rarely change; re-read them once a minute.
+                if (_devices is null || Environment.TickCount64 - _devicesAt > 60_000)
+                {
+                    _devices = DevicePaths.Map();
+                    _devicesAt = Environment.TickCount64;
+                }
+                return DevicePaths.ToDrivePath(ntPath, _devices);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(info);
+        }
+    }
+
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
     private static extern int PdhOpenQueryW(string? dataSource, IntPtr userData, out IntPtr query);
 

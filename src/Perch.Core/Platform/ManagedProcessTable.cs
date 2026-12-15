@@ -50,5 +50,18 @@ public sealed class ManagedProcessTable(ISystemMetrics metrics) : IProcessTable
 
     public string? ReadCommandLine(int pid) => null;
 
+    public string? ReadImagePath(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return p.MainModule?.FileName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public (long used, long limit) ReadCommit() => (0, 0);
 }

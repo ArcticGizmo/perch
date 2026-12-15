@@ -75,6 +75,7 @@ internal sealed class ResourceMonitorWindow : Window
     public static readonly TimeSpan LiveWindow = TimeSpan.FromMinutes(5);
     public const string SensorDemand = "resource-monitor";
     private readonly LiveSummaryView _summaryView = new();
+    private readonly LiveSummaryHost _summaryHost;
     private readonly SensorsPanel? _sensorsPanel;
     private readonly SensorMonitorHost? _sensors;
     private ResourceRecorder? _liveRecorder;
@@ -179,7 +180,10 @@ internal sealed class ResourceMonitorWindow : Window
 
         // Summary: the live view on the left, the sensors on the right.
         _sensors = sensors;
-        var summaryScroll = new ScrollViewer { Content = _summaryView, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        // Program icons for the rows (resolved in the background, cached per executable) and a search box over the list.
+        _summaryView.Icons = new ProcessIconCache(PlatformServices.ProcessTable, PlatformServices.AppIconProvider);
+        _summaryHost = new LiveSummaryHost(_summaryView);
+        var summaryScroll = new ScrollViewer { Content = _summaryHost, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         _summaryPage = new Grid { ColumnDefinitions = new ColumnDefinitions("*,340"), Children = { summaryScroll } };
         if (settings is not null)
         {
@@ -397,7 +401,11 @@ internal sealed class ResourceMonitorWindow : Window
     /// <summary>The live sessions from the latest scan, so the recorder can keep their trees and label them.</summary>
     public void SetSessions(IEnumerable<ClaudeSession> sessions)
     {
-        _sessions = sessions
+        var list = sessions.ToList();
+        // Sessions Perch runs itself wear the Perch mark on the Summary; the rest Claude's (claude.exe's own icon).
+        _summaryView.PerchSessionPids = list.Where(s => s.IsPerchControlled && int.TryParse(s.Pid, out _))
+            .Select(s => int.Parse(s.Pid)).ToHashSet();
+        _sessions = list
             .Where(s => int.TryParse(s.Pid, out _))
             .Select(s => new SessionTag(int.Parse(s.Pid), s.SessionId, s.DisplayName, s.Cwd,
                 (s.AttributedConfigDir ?? s.ConfigDir)?.Root))
@@ -919,6 +927,15 @@ internal sealed class ResourceMonitorWindow : Window
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        // Ctrl+F searches the Summary's list.
+        if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control) && _page == Page.Summary)
+        {
+            _summaryHost.Search.Focus();
+            _summaryHost.Search.SelectAll();
+            e.Handled = true;
+            base.OnKeyDown(e);
+            return;
+        }
         // Space pauses/resumes the Summary, unless a text box (a sensor being renamed) has the key.
         if (e.Key == Key.Space && _page == Page.Summary && e.Source is not TextBox)
         {

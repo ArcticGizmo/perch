@@ -912,6 +912,25 @@ internal static class HeadlessRenderer
             var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording), liveSensors, liveVm);
             var liveView = new LiveSummaryView { Width = 820 };
             liveView.SetSummary(liveSummary);
+            // Real program icons, resolved up front (the window's worker would fill them in over a moment).
+            var iconCache = new Services.ProcessIconCache(PlatformServices.ProcessTable, PlatformServices.AppIconProvider);
+            var iconWatch = System.Diagnostics.Stopwatch.StartNew();
+            var allLive = liveSummary is null ? [] : liveSummary.Groups.Concat(liveSummary.MoreGroups).ToList();
+            var iconProcs = allLive.SelectMany(g => g.Procs.Take(3)).Concat(allLive.Take(2).SelectMany(g => g.Procs.Take(14))).Distinct().ToList();
+            iconCache.Prime(iconProcs.Select(p => p.Proc));
+            int withPath = iconProcs.Count(p => PlatformServices.ProcessTable.ReadImagePath(p.Proc.Pid) is not null);
+            File.WriteAllLines(Path.Combine(outDir, "resource_summary_icons.txt"),
+            [
+                $"primed {iconProcs.Count} processes in {iconWatch.ElapsedMilliseconds} ms; image path for {withPath}",
+                .. iconProcs.Take(25).Select(p => $"  {p.Proc.Pid,6} {p.Proc.Name,-28} {PlatformServices.ProcessTable.ReadImagePath(p.Proc.Pid) ?? "(none)"}"),
+            ]);
+            liveView.Icons = iconCache;
+            liveView.PerchSessionPids = LiveSessionTags().Select(t => t.Pid).Take(1).ToHashSet();   // pretend the first is Perch-run
+            // The list searched for "claude" (the box itself shows in the window probe; a posed TextBox raises its
+            // TextChanged late, so the filter is set directly here).
+            var searchView = new LiveSummaryView { Width = 820, Icons = iconCache, Filter = "claude" };
+            searchView.SetSummary(liveSummary);
+            RenderControl(searchView, Path.Combine(outDir, "resource_summary_search_1x.png"), 96);
             if (liveSummary?.Groups.FirstOrDefault(g => g.Vm is not null) is { } vmGroup)
             {
                 var vmView = new LiveSummaryView { Width = 820 };
