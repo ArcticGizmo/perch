@@ -11,7 +11,7 @@ namespace Perch.Avalonia.Views;
 // The temperature row on the system metrics strip (docs/system-monitor-plan.md, the feedback round after SM6; it was a
 // chip beside the bars in SM1): under CPU and RAM, a "TEMP" caption, the last ten minutes as a bed of heat coloured by
 // height (and burning past the fire threshold), and the sensor's short label and reading at the right, tinted by heat
-// level. While the reading is past the fire threshold, flames burn
+// level. (Flames behind the caption and the bird's heat badges came and went in review: the graph carries it.) While the reading is past the fire threshold, flames burn
 // behind the TEMP caption (playful). Hover lists every sensor; click opens the Resource monitor; right-click picks the row's sensor or hides
 // one. Every derived value (visible list, the row's reading and texts, the series and its geometry) is computed when
 // data, preferences or size change, never in Render: paint only draws the cached line and the flames.
@@ -56,10 +56,8 @@ public partial class OverlayCanvas
     private int _sparkCount;
     private long _fireLastTick;
 
-    // SM4 whimsy: the bird's heat badge (computed with the readings, never in Render) and the forecast in the tooltip.
-    private bool _showHeatBadge = true, _showWeather = true;
-    private HeatLevel? _birdLevel;
-    private string? _birdBadge;
+    // SM4 whimsy: the forecast in the row's tooltip.
+    private bool _showWeather = true;
 
     /// <summary>Raised from the row's right-click menu: the sensor the row should show (null = hottest).</summary>
     public event Action<string?>? TemperatureChipSensorChosen;
@@ -76,17 +74,10 @@ public partial class OverlayCanvas
         InvalidateVisual();
     }
 
-    /// <summary>The playful sensor features: the bird's heat badge and the weather line in the row's tooltip.</summary>
-    public void SetHeatWhimsy(bool birdBadge, bool weather)
-    {
-        if (_showHeatBadge == birdBadge && _showWeather == weather) return;
-        _showHeatBadge = birdBadge;
-        _showWeather = weather;
-        RecomputeTemperatures();
-        InvalidateVisual();
-    }
+    /// <summary>The weather line in the row's tooltip (playful).</summary>
+    public void SetWeatherReport(bool weather) => _showWeather = weather;
 
-    /// <summary>The TEMP caption burns at or past this many °C; null puts the fire out (the setting off, or Quiet mode).</summary>
+    /// <summary>The graph burns at or past this many °C; null puts the fire out (the setting off, or Quiet mode).</summary>
     public void SetTemperatureFire(double? celsius)
     {
         if (_fireAt == celsius) return;
@@ -128,28 +119,8 @@ public partial class OverlayCanvas
         if (!_tempBurning) { _sparkCount = 0; _fireLastTick = 0; }
         _tempRange = TemperatureHistory.Range(_tempSeries, flameRoom: _tempBurning);
         _tempSeriesVersion++;
-        var birdLevel = _showHeatBadge ? HeatWhimsy.BirdLevel(_visibleTemps) : null;
-        var badge = HeatWhimsy.BirdBadge(birdLevel);
-        bool birdChanged = badge != _birdBadge || birdLevel != _birdLevel;
-        _birdLevel = birdLevel;
-        _birdBadge = badge;
         if (wasVisible != TempChipVisible) RemeasurePanel();
-        if (_showSystemMetrics || birdChanged) InvalidateVisual();
-    }
-
-    /// <summary>The bird's heat badge, drawn over the brand mark's lower right. Hot and throttling bob on the
-    /// overlay's pulse (still under reduced motion: Pulse.Intensity holds at full).</summary>
-    private void DrawHeatBadge(DrawingContext ctx)
-    {
-        if (_birdBadge is not { } badge || _brandRect.Width <= 0) return;
-        double bob = 0;
-        if (HeatWhimsy.BirdAnimates(_birdLevel) && !Pulse.ReduceMotion)
-        {
-            bob = -1.5 * Pulse.Intensity();
-            _anySpinnerThisFrame = true;
-        }
-        var ft = OverlayDraw.Emoji(badge, 10, MutedBrush);
-        OverlayDraw.EmojiCentered(ctx, ft, _brandRect.Right - 1, _brandRect.Bottom - 2 + bob, 10);
+        if (_showSystemMetrics) InvalidateVisual();
     }
 
     private bool TempChipVisible => _showSystemMetrics && _showTemperature && _chipTemp is not null;
@@ -192,15 +163,7 @@ public partial class OverlayCanvas
         if (washAlpha > 0) OverlayDraw.Panel(ctx, row, OverlayDraw.Brush(color, washAlpha), null, 5);
 
         double midY = top + TempRowH / 2;
-        if (_fireAt is { } fire && t.Celsius >= fire)
-        {
-            // Burning: flames behind the caption, which turns to the foreground colour over a background-coloured
-            // shadow so it stays legible on any theme.
-            DrawCaptionFire(ctx, new Rect(HorizPad - 3, top + 1, 38, TempRowH - 1), t.Celsius, fire);
-            OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, OverlayDraw.Brush(BgColor, 0.85), FontWeight.SemiBold), HorizPad + 0.8, midY + 0.8);
-            OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, OverlayDraw.Brush(Palette.Fg), FontWeight.SemiBold), HorizPad, midY);
-        }
-        else OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, MutedBrush), HorizPad, midY);
+        OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, MutedBrush), HorizPad, midY);
 
         // Reading at the right, the sensor's short label just before it.
         double right = width - HorizPad;
@@ -356,34 +319,6 @@ public partial class OverlayCanvas
             double life = 1 - sp.Life / sp.Ttl, radius = sp.R * (0.4 + 0.6 * life);
             ctx.DrawEllipse(OverlayDraw.Brush(sp.Color, Math.Round(8.5 * life) / 10), null, new Point(sp.X, sp.Y), radius, radius);
         }
-    }
-
-    // Fire (playful): while the reading is at or past the threshold, a bed of flames burns behind the TEMP caption
-    // (not on the line, where it hid the readings): tongues across the caption, tallest in the middle and taller the
-    // further past the threshold, each a red-orange body round an orange then yellow core, flickering on its own phase.
-    // Ellipses only, no geometry per frame. Flickers on the per-frame timer; under reduced motion it holds still.
-    private const int CaptionFlames = 7;
-
-    private void DrawCaptionFire(DrawingContext ctx, Rect band, double reading, double fireAt)
-    {
-        double t = Pulse.ReduceMotion ? 0 : Environment.TickCount64 / 1000.0;
-        double heat = Math.Clamp(0.55 + (reading - fireAt) / 10, 0.55, 1);
-        Color outer = Palette.FlameOuter, mid = Palette.FlameMid, core = Palette.FlameCore;
-        double step = band.Width / CaptionFlames;
-        // A soft glow under the tongues so they read as one bed of fire, not a row of candles.
-        OverlayDraw.Panel(ctx, new Rect(band.Left, band.Bottom - band.Height * 0.4, band.Width, band.Height * 0.4),
-            OverlayDraw.Brush(outer, 0.22 * heat), null, 4);
-        for (int i = 0; i < CaptionFlames; i++)
-        {
-            double x = band.Left + step * (i + 0.5);
-            double mound = 0.45 + 0.55 * Math.Sin(Math.PI * (i + 0.5) / CaptionFlames);   // lower at the ends
-            double flicker = Pulse.ReduceMotion ? 0.7 : 0.55 + 0.3 * Math.Sin(t * 9 + i * 1.9) + 0.15 * Math.Sin(t * 19 + i * 0.7);
-            double h = band.Height * heat * mound * (0.6 + 0.4 * flicker), w = step * 0.7;
-            ctx.DrawEllipse(OverlayDraw.Brush(outer, 0.75), null, new Point(x, band.Bottom - h * 0.45), w, h * 0.55);
-            ctx.DrawEllipse(OverlayDraw.Brush(mid, 0.8), null, new Point(x, band.Bottom - h * 0.3), w * 0.72, h * 0.38);
-            ctx.DrawEllipse(OverlayDraw.Brush(core, 0.85), null, new Point(x, band.Bottom - h * 0.15), w * 0.42, h * 0.22);
-        }
-        if (!Pulse.ReduceMotion) _anySpinnerThisFrame = true;
     }
 
     private bool HitTestTempChip(Point p) =>

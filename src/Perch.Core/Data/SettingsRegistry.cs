@@ -380,16 +380,10 @@ internal static class SettingsRegistry
             s => s.PerchReacts, (s, v) => s.PerchReacts = v, playful: true),
 
         Toggle("weather-report", "Perch weather report",
-            "A forecast for your machine from its sensors (\"Hot and sticky over the SoC at 88°, gusty CPU winds\"), in the temperature chip's tooltip and the Resource monitor.",
+            "A forecast for your machine from its sensors (\"Hot and sticky over the SoC at 88°, gusty CPU winds\"), in the temperature row's tooltip and the Resource monitor.",
             SettingSurface.Whimsy, ["weather", "forecast", "temperature", "sensor", "fun", "whimsy", "heat"],
             PreviewTarget.SystemMetrics, nameof(AppSettings.WeatherReport),
             s => s.WeatherReport, (s, v) => s.WeatherReport = v, playful: true),
-
-        Toggle("perch-feels-the-heat", "Perch feels the heat",
-            "The bird wears a scarf when the machine is cool, fans itself when warm, sweats when hot and flushes when it throttles. Needs a temperature sensor.",
-            SettingSurface.Whimsy, ["bird", "heat", "temperature", "sweat", "scarf", "fan", "whimsy", "throttle"],
-            PreviewTarget.PerchReacts, nameof(AppSettings.PerchFeelsTheHeat),
-            s => s.PerchFeelsTheHeat, (s, v) => s.PerchFeelsTheHeat = v, playful: true),
 
         Toggle("kitchen-thermometer", "Kitchen thermometer",
             "Kitchen comparisons under hot sensors in the Resource monitor (\"could poach an egg\").",
@@ -398,13 +392,13 @@ internal static class SettingsRegistry
             s => s.KitchenThermometer, (s, v) => s.KitchenThermometer = v, playful: true),
 
         Toggle("temperature-fire", "Temperature on fire",
-            "The temperature row's graph bursts into flames wherever it runs past the fire threshold.",
+            "While the reading is past the fire threshold, the temperature graph's edge flickers, small flame tips rise along the hot stretch and sparks lift off it.",
             SettingSurface.Whimsy, ["fire", "flame", "flames", "burn", "temperature", "graph", "hot", "whimsy", "heat"],
             PreviewTarget.SystemMetrics, nameof(AppSettings.TemperatureFire),
             s => s.TemperatureFire, (s, v) => s.TemperatureFire = v, playful: true),
 
         Stepper("temperature-fire-threshold", "Fire threshold (°C)",
-            "The temperature, in °C, past which the temperature row's graph catches fire.",
+            "The temperature, in °C, past which the temperature graph burns.",
             SettingSurface.Whimsy, ["fire", "flame", "threshold", "temperature", "celsius", "degrees", "hot"],
             PreviewTarget.SystemMetrics, nameof(AppSettings.TemperatureFireCelsius),
             s => s.TemperatureFireCelsius, (s, v) => s.TemperatureFireCelsius = v),

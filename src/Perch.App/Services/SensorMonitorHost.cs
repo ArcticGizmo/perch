@@ -12,7 +12,6 @@ namespace Perch.Avalonia.Services;
 internal sealed class SensorMonitorHost : IDisposable
 {
     public const string ChipDemand = "overlay-chip";
-    public const string BirdDemand = "overlay-bird";
 
     private readonly SensorMonitor _monitor;
 

@@ -102,11 +102,6 @@ public static class Palette
     // Jira brand blue for the ticket deep-link glyph; a fixed brand hue, the same under every theme.
     public static Color Jira        => Fixed.Jira.ToColor();
 
-    // The temperature graph's flames (playful); fixed, since fire is fire under every theme.
-    public static Color FlameOuter  => Fixed.FlameOuter.ToColor();
-    public static Color FlameMid    => Fixed.FlameMid.ToColor();
-    public static Color FlameCore   => Fixed.FlameCore.ToColor();
-
     // The desktop-basketball ball; a fixed identity hue, the same under every theme.
     public static Color Basketball  => Fixed.Basketball.ToColor();
 

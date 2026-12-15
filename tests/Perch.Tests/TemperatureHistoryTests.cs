@@ -53,7 +53,7 @@ public sealed class TemperatureHistoryTests
     {
         Assert.Equal((64, 85), TemperatureHistory.Range([70, 75, 82]));                    // 6° under, 3° over
         Assert.Equal((65.5, 81.5), TemperatureHistory.Range([74.6, 75.2]));                // steady: 16° round the middle
-        Assert.Equal((76, 102), TemperatureHistory.Range([82, 94], flameRoom: true));       // burning: 5° more on top
+        Assert.Equal((76, 99), TemperatureHistory.Range([82, 94], flameRoom: true));        // burning: 2° more on top
         Assert.Equal((30, 100), TemperatureHistory.Range([]));
     }
 
@@ -93,8 +93,9 @@ public sealed class TemperatureHistoryTests
             Assert.True(FireEdge.Lift(x, t, 50, 90) >= 0);
             Assert.InRange(FireEdge.Tongue(x, t), 0, 1);
         }
-        Assert.True(maxCool <= 0.4 + 1e-9);     // cool: a fraction of a pixel
-        Assert.True(maxHot > maxCool && maxHot <= 2);
-        Assert.True(maxFire > maxHot + 1);      // past the threshold: flame tips on top
+        Assert.True(maxCool <= FireEdge.MinLick + 1e-9);   // cool: a fraction of a pixel
+        Assert.True(maxHot > maxCool && maxHot <= FireEdge.MaxLick);
+        Assert.True(maxFire > maxHot + 0.5);               // past the threshold: small flame tips on top
+        Assert.True(maxFire <= FireEdge.MaxLick + FireEdge.MaxTongue);
     }
 }

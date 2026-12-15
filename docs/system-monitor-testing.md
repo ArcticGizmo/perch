@@ -81,19 +81,18 @@ hypertree, chrome…). **Not yet run live:** the window refreshing GPU figures e
 ## SM4: whimsy
 
 Verified so far: unit tests (`HeatWhimsyTests`, the Sauna case in `AchievementCatalogTests`, `QuietModeTests`' playful
-set) and the render (`overlay_temperature_{cool,warm,hot,throttling}_1x.png` show the bird's badge,
+set) and the render (`overlay_temperature_{cool,warm,hot,throttling}_1x.png` showed the bird's badge, since removed;
 `resource_sensors_1x.png` the weather line and quips). **Not yet run live**, including the Sauna unlock (the machine
 has to throttle).
 
 | # | Do this | Before | After (branch) |
 |---|---|---|---|
-| 1 | Settings → search "whimsy" (or "weather") | Perch reacts, achievements, basketball… | Adds **Perch weather report**, **Perch feels the heat**, **Kitchen thermometer**, all on |
-| 2 | Look at the overlay's bird at idle, then during a long build (`dotnet build perch.slnx --no-incremental` a few times) | Plain bird | Idle (≥ 75 °C hottest here): 🪭; under load past 88 °C: 💦 bobbing; on a cool machine: 🧣 |
+| 1 | Settings → search "whimsy" (or "weather") | Perch reacts, achievements, basketball… | Adds **Perch weather report**, **Kitchen thermometer**, all on (Perch feels the heat was removed after SM6) |
+| 2 | Look at the overlay's bird at idle, then during a long build (`dotnet build perch.slnx --no-incremental` a few times) | Plain bird | *(Removed after SM6: the bird stays plain.)* |
 | 3 | Hover the temperature chip | Sensor list | Plus a divider and "🌤 Hot and sticky over the SoC at 88°, gusty CPU winds, … a cool front from the Disk at 39°." |
 | 4 | Resource monitor → sensor column | Sensor rows | A forecast line at the top; hot sensors carry a quip ("could poach an egg 🥚"); hidden sensors don't |
-| 5 | Header right-click → Quiet mode → 30 minutes | n/a | The bird sleeps (💤, no badge); the chip tooltip loses the forecast; within 5 s the monitor's sensor column loses the forecast and quips. Turn Quiet off and they come back |
-| 6 | Turn off **System metrics** with Perch feels the heat on | n/a | The bird keeps its badge (it holds its own sensor demand) |
-| 7 | If the machine ever throttles (chip goes red, "throttling") | n/a | Bird 🥵; quip "the bird has left the sauna 🧖"; the hidden **Sauna** badge unlocks (Achievements window, Special) |
+| 5 | Header right-click → Quiet mode → 30 minutes | n/a | The bird sleeps (💤); the chip tooltip loses the forecast; within 5 s the monitor's sensor column loses the forecast and quips. Turn Quiet off and they come back |
+| 7 | If the machine ever throttles (chip goes red, "throttling") | n/a | Quip "the bird has left the sauna 🧖"; the hidden **Sauna** badge unlocks (Achievements window, Special) |
 
 ## SM5: process inspector
 
@@ -174,9 +173,12 @@ over minutes, the flame flicker on screen, and the Settings preview.
 | 1 | Overlay with System metrics on | A chip beside CPU/RAM | Bars run full width; a third row **TEMP** with a graph and "SoC 82°" at the right. From the second reading the line spans the whole row, its points spreading out wide and tightening as readings arrive; after 10 minutes (120 readings) the oldest drop off the left |
 | 2 | Hover / click / right-click the row | Same on the chip | Sensor tooltip (+ weather) / Resource monitor / "Temperature row shows ▸", "Show sensors ▸" |
 | 3 | Pick **Disk** from "Temperature row shows" | n/a | The graph redraws from the disk's own past readings at once, not from empty |
-| 4 | Run a long build (`dotnet build perch.slnx --no-incremental` a few times) until the hottest sensor passes 90 °C | n/a | Flames flicker behind the **TEMP** caption, which turns bright over them; the graph's edge starts licking, flame tips drift along the part past 90 and small sparks rise from it; the reading turns red. All of it goes still when the reading drops back under 90 |
+| 4 | Run a long build (`dotnet build perch.slnx --no-incremental` a few times) until the hottest sensor passes 90 °C | n/a | The graph's edge moves gently (under a pixel), small flame tips drift along the part past 90 and tiny sparks rise from it; the relative heights still read; **TEMP** stays plain; the reading turns red. It goes still when the reading drops back under 90 |
 | 4b | Look at the graph on an idle machine, then a warm one | A line over a faint fill | A filled bed coloured by height: grey-blue when cool, green shading into amber when warm, red at the top past 90; it doesn't move unless it's burning |
 | 5 | Settings → search "fire" | n/a | **Temperature on fire** (toggle) and **Fire threshold (°C)** (stepper). Lower the threshold to 80: the flames follow at once on the overlay and in the preview |
-| 6 | Turn **Temperature on fire** off, or Quiet mode on | n/a | The caption's flames go; the caption is muted again |
+| 6 | Turn **Temperature on fire** off, or Quiet mode on | n/a | The graph keeps its colours but stops moving; no tips or sparks |
 | 7 | Windows → Accessibility → Visual effects → Animation effects off | n/a | Flames hold still (no flicker) |
 | 8 | Turn **Temperature** off | n/a | The row goes and the strip shrinks back to CPU and RAM |
+
+Feedback round 2: the flames behind **TEMP** and the bird's heat badges are gone (Settings → search "heat" no longer
+finds **Perch feels the heat**; the bird is plain however hot it gets), and the burning edge moves far less.

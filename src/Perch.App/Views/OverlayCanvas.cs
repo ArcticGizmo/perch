@@ -2077,7 +2077,6 @@ public sealed partial class OverlayCanvas : Control, IDenseHost
         {
             _brandRect = new Rect(HorizPad, midY - iconSize / 2, iconSize, iconSize);
             ctx.DrawImage(Brand, _brandRect);
-            DrawHeatBadge(ctx);
             brandRight = HorizPad + iconSize + 5;
         }
 

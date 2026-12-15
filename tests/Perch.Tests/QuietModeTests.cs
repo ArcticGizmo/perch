@@ -23,7 +23,6 @@ public class QuietModeTests
         nameof(AppSettings.BasketballEnabled),
         nameof(AppSettings.NotifyOnFeedEntry),
         nameof(AppSettings.WeatherReport),
-        nameof(AppSettings.PerchFeelsTheHeat),
         nameof(AppSettings.KitchenThermometer),
         nameof(AppSettings.TemperatureFire),
     };

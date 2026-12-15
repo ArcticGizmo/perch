@@ -3,32 +3,17 @@ using Perch.Platform;
 namespace Perch.Data.Sensors;
 
 /// <summary>
-/// The playful side of the sensors (docs/system-monitor-plan.md SM4): the Perch weather report, the kitchen
-/// thermometer quips and the bird's heat state. Pure and deterministic, so each is tested and a reading doesn't
+/// The playful side of the sensors (docs/system-monitor-plan.md SM4): the Perch weather report and the kitchen
+/// thermometer quips. (The bird's heat badges were removed after the user found they didn't land with how much the
+/// temperature moves.) Pure and deterministic, so each is tested and a reading doesn't
 /// reshuffle its wording every tick: phrase choices are keyed on the reading rounded to 5°, not on a random draw.
 /// </summary>
 public static class HeatWhimsy
 {
-    // ── The bird ────────────────────────────────────────────────────────────────
-
-    /// <summary>The level the bird reacts to: the hottest level among the visible sensors (a zone can throttle
-    /// without being the hottest), or null with no readings.</summary>
-    public static HeatLevel? BirdLevel(IReadOnlyList<TemperatureReading> visible) =>
+    /// <summary>The hottest level among the visible sensors (a zone can throttle without being the hottest), or null
+    /// with no readings: the forecast's sky.</summary>
+    public static HeatLevel? HottestLevel(IReadOnlyList<TemperatureReading> visible) =>
         visible.Count == 0 ? null : visible.Max(ThermalZones.Level);
-
-    /// <summary>The emoji badge the bird wears at a level: a scarf when cool, a fan when warm, a sweat drop when
-    /// hot, the flushed face when the firmware throttles; none at a normal temperature.</summary>
-    public static string? BirdBadge(HeatLevel? level) => level switch
-    {
-        HeatLevel.Cool => "🧣",
-        HeatLevel.Warm => "🪭",
-        HeatLevel.Hot => "💦",
-        HeatLevel.Throttling => "🥵",
-        _ => null,
-    };
-
-    /// <summary>Whether the badge moves (a bob on the overlay's pulse): only when it's hot or worse.</summary>
-    public static bool BirdAnimates(HeatLevel? level) => level is HeatLevel.Hot or HeatLevel.Throttling;
 
     // ── Weather report ──────────────────────────────────────────────────────────
 
@@ -54,7 +39,7 @@ public static class HeatWhimsy
     {
         if (visible.Count == 0) return null;
         var hottest = visible.MaxBy(r => r.Celsius);
-        var level = BirdLevel(visible)!.Value;
+        var level = HottestLevel(visible)!.Value;
         var skies = Skies[level];
         string sky = skies[Bucket(hottest.Celsius, level) % skies.Length];
 

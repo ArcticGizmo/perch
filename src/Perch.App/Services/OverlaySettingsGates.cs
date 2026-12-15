@@ -24,7 +24,7 @@ internal static class OverlaySettingsGates
         c.SetShowSystemMetrics(s.ShowSystemMetrics);
         c.SetShowTemperature(s.ShowTemperature);
         c.SetSensorPreferences(s.SensorLabels, s.HiddenSensors, s.TemperatureChipSensor);
-        c.SetHeatWhimsy(s.PerchFeelsTheHeat, s.WeatherReport);
+        c.SetWeatherReport(s.WeatherReport);
         c.SetTemperatureFire(s.TemperatureFire ? Math.Clamp(s.TemperatureFireCelsius, 30, 150) : null);
         c.SetShowSessionMetrics(s.ShowSessionMetrics);
         c.SetShowContextPressure(s.ShowContextPressure);

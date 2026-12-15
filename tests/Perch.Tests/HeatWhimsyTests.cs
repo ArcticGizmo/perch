@@ -4,8 +4,8 @@ using Xunit;
 
 namespace Perch.Tests;
 
-/// <summary>System monitor SM4 (docs/system-monitor-plan.md): the bird's heat state, the weather report and the
-/// kitchen thermometer.</summary>
+/// <summary>System monitor SM4 (docs/system-monitor-plan.md): the weather report's hottest level, the report itself
+/// and the kitchen thermometer.</summary>
 public sealed class HeatWhimsyTests
 {
     private static TemperatureReading Zone(string name, double c, double? passive = 100) =>
@@ -15,25 +15,13 @@ public sealed class HeatWhimsyTests
         new("disk:0", "Micron", SensorSource.Disk, 39, WarnCelsius: 86, CriticalCelsius: 88);
 
     [Fact]
-    public void Bird_reacts_to_the_hottest_level_and_a_throttling_zone_wins()
+    public void The_hottest_level_wins_and_a_throttling_zone_beats_a_hotter_one()
     {
-        Assert.Null(HeatWhimsy.BirdLevel([]));
-        Assert.Equal(HeatLevel.Cool, HeatWhimsy.BirdLevel([Zone("TSOC", 40), Disk]));
-        Assert.Equal(HeatLevel.Hot, HeatWhimsy.BirdLevel([Zone("TSOC", 90), Disk]));
+        Assert.Null(HeatWhimsy.HottestLevel([]));
+        Assert.Equal(HeatLevel.Cool, HeatWhimsy.HottestLevel([Zone("TSOC", 40), Disk]));
+        Assert.Equal(HeatLevel.Hot, HeatWhimsy.HottestLevel([Zone("TSOC", 90), Disk]));
         // A cooler zone the firmware is throttling beats a hotter one that isn't.
-        Assert.Equal(HeatLevel.Throttling, HeatWhimsy.BirdLevel([Zone("TSOC", 90), Zone("TS0P", 70, passive: 60)]));
-    }
-
-    [Theory]
-    [InlineData(HeatLevel.Cool, "🧣", false)]
-    [InlineData(HeatLevel.Normal, null, false)]
-    [InlineData(HeatLevel.Warm, "🪭", false)]
-    [InlineData(HeatLevel.Hot, "💦", true)]
-    [InlineData(HeatLevel.Throttling, "🥵", true)]
-    public void Bird_badges(HeatLevel level, string? badge, bool animates)
-    {
-        Assert.Equal(badge, HeatWhimsy.BirdBadge(level));
-        Assert.Equal(animates, HeatWhimsy.BirdAnimates(level));
+        Assert.Equal(HeatLevel.Throttling, HeatWhimsy.HottestLevel([Zone("TSOC", 90), Zone("TS0P", 70, passive: 60)]));
     }
 
     [Fact]

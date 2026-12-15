@@ -265,10 +265,8 @@ rounded to 5°, so the wording doesn't reshuffle every tick.
   showers" when a GPU sensor runs warm, "a cool front from the Disk at 39°" when the coolest sensor is 15° or more
   below, and a "Stay indoors" line when throttling. In the temperature chip's tooltip (under a divider) and at the top
   of the Resource monitor's sensor column.
-- **Perch feels the heat** (`PerchFeelsTheHeat`): an emoji badge on the overlay brand mark's lower right from the
-  hottest *level* among visible sensors (a throttling zone wins even when cooler): 🧣 cool, none normal, 🪭 warm,
-  💦 hot, 🥵 throttling; hot and throttling bob on the pulse timer (still under reduced motion). The bird holds its
-  own sensor demand, so it works with the strip off; Quiet mode drops the demand with the setting. Asleep (💤) wins.
+- **Perch feels the heat**: emoji badges on the bird by heat level. **Removed** in the feedback round after SM6 (the user
+  found they didn't land with how much the temperature moves); the setting and the bird's sensor demand went with it.
 - **Kitchen thermometer** (`KitchenThermometer`): an italic quip under a sensor in the Resource monitor at 55 °C
   (steamed milk ☕), 63 (poach an egg 🥚), 71 (medium-well steak 🥩), 80 (green tea 🍵), 90 (frying pan 🍳); throttling →
   "the bird has left the sauna 🧖".
@@ -363,12 +361,9 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
   (wide gradations at first, tightening until the 120-reading window is full, then the oldest drop off the left). The
   line and fill are built once per change of data or size, never while painting. The 5-second sampler only runs while the
   row (or the bird, or the monitor) wants it, so the history covers the time it has been on screen.
-- **Temperature on fire** (playful, Whimsy, default on) + **Fire threshold (°C)** (stepper, default 90): while the
-  row's reading is at or past the threshold, a bed of flickering flames burns behind the **TEMP** caption (seven
-  tongues, tallest in the middle, over a soft glow; red-orange edge, orange body, yellow core from the fixed hues
-  `FixedColors.FlameOuter/Mid/Core`, since fire is fire under every theme), and the caption turns to the foreground
-  colour over a background-coloured shadow. The first cut burned on the line itself; the user found it hid the readings,
-  so it moved behind the caption. Ellipses only, no geometry per frame; holds still under reduced motion.
+- **Temperature on fire** (playful, Whimsy, default on) + **Fire threshold (°C)** (stepper, default 90): see "Burning"
+  below. Two earlier forms came and went in review: flames drawn on the line (hid the readings), then flames behind the
+  **TEMP** caption (dropped once the graph itself burned).
 - **The graph as a bed of heat** (style C, "Heat map", picked by the user from the three mocked in
   https://claude.ai/artifact/FL2QTtQRuxs57z44jgVZsm): each pixel column is filled up to its reading, coloured by height
   through the theme's own heat hues (cool → normal → warm → hot, blended between 40, 62, 80 and 92 °C, so a given
@@ -376,9 +371,10 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
   towards the bottom, under an edge in the same colours. Readings blend with their neighbours (`TemperatureHistory.Smooth`,
   1 4 6 4 1) and ease between columns (`Columns`); the range leaves a 6° bed below the coolest reading. Built once per
   reading or size change, so a graph that isn't burning never repaints on its own.
-- **Burning** (playful, while the newest reading is at or past the threshold): the edge licks (`FireEdge.Lift`, harder
-  the hotter the column), flame tips drift along the stretch past the threshold (`FireEdge.Tongue`, up to 4 px) and
-  sparks rise from it (a fixed pool of 40, so no per-frame allocation for them); the range gains 5° of headroom. The
+- **Burning** (playful, while the newest reading is at or past the threshold): the edge licks (`FireEdge.Lift`, 0.15 px
+  when cool up to 0.6 px when hot), flame tips drift along the stretch past the threshold (`FireEdge.Tongue`, up to
+  1.5 px) and sparks rise from it (a fixed pool of 40, so no per-frame allocation for them); the range gains 2° of
+  headroom. The movement was 2 px / 4 px / 5° at first; the user couldn't read the relative heights through it. The
   edge is rebuilt each frame on the per-frame timer while it burns, and holds still under reduced motion. Paint bench
   with a burning graph: 214 KB/frame, unchanged.
 - **Live tab, "+N more", delete a recording:** see Follow-ups and SM2.
@@ -403,7 +399,7 @@ Revisit after SM5. Default answer: offer to open WPR/RAMMap when a kernel-pool o
 | `TemperatureFireCelsius` | stepper, default 90 | Fun |
 | `TemperatureUnit` | Celsius / Fahrenheit | System & metrics (SM2) |
 | `SensorLabels`, `HiddenSensors`, `TemperatureChipSensor` | not a Settings control | chip menu, Summary |
-| `WeatherReport`, `PerchFeelsTheHeat`, `KitchenThermometer` | toggles, `playful: true` | Fun |
+| `WeatherReport`, `KitchenThermometer` | toggles, `playful: true` | Fun (`PerchFeelsTheHeat` was removed) |
 
 ## Risks
 

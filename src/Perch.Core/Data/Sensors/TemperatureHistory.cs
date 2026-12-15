@@ -54,12 +54,12 @@ public sealed class TemperatureHistory
 
     /// <summary>The graph's vertical range for a series. The fill is a bed under the line, so there's room below the
     /// coolest reading (6°) as well as above the hottest (3°), at least 16° in all so a steady reading draws flat; while
-    /// the graph burns (<paramref name="flameRoom"/>) the top gets 5° more for the flames to lick into.</summary>
+    /// the graph burns (<paramref name="flameRoom"/>) the top gets 2° more for the flame tips.</summary>
     public static (double Low, double High) Range(IReadOnlyList<double> series, bool flameRoom = false)
     {
         if (series.Count == 0) return (30, 100);
         double lo = Math.Floor(series.Min() - 6), hi = Math.Ceiling(series.Max() + 3);
-        if (flameRoom) hi += 5;
+        if (flameRoom) hi += 2;
         if (hi - lo < 16)
         {
             double mid = (hi + lo) / 2;
@@ -110,17 +110,20 @@ public sealed class TemperatureHistory
 /// </summary>
 public static class FireEdge
 {
+    public const double MinLick = 0.15, MaxLick = 0.6, MaxTongue = 1.5;
+
     /// <summary>Pixels the edge rises above the reading at pixel column <paramref name="x"/> and time
-    /// <paramref name="seconds"/>: a gentle licking everywhere, stronger the hotter the column (0.4 px at 60° and below,
-    /// 2 px from 95°), plus a tongue drifting along the edge, up to 4 px, where the column is at or past
-    /// <paramref name="fireAt"/>. Never negative.</summary>
+    /// <paramref name="seconds"/>: a gentle licking everywhere, stronger the hotter the column (0.15 px at 60° and
+    /// below, 0.6 px from 95°), plus a tongue drifting along the edge, up to 1.5 px, where the column is at or past
+    /// <paramref name="fireAt"/>. Kept small (it was 2 px and 4 px) so the moving edge never hides how one stretch
+    /// compares with another. Never negative.</summary>
     public static double Lift(double x, double seconds, double celsius, double fireAt)
     {
         double heat = Math.Clamp((celsius - 60) / 35, 0, 1);
         double lick = 0.5 + 0.25 * Math.Sin(x * 0.21 + seconds * 3.3) + 0.15 * Math.Sin(x * 0.53 - seconds * 5.1)
                       + 0.1 * Math.Sin(x * 0.083 + seconds * 1.7);
-        double lift = (0.4 + 1.6 * heat) * lick;
-        if (celsius >= fireAt) lift += 4 * Tongue(x, seconds);
+        double lift = (MinLick + (MaxLick - MinLick) * heat) * lick;
+        if (celsius >= fireAt) lift += MaxTongue * Tongue(x, seconds);
         return Math.Max(0, lift);
     }
 

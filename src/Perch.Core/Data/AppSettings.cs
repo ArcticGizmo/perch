@@ -433,10 +433,8 @@ internal sealed class AppSettings
 
     // The sensors' whimsy (system-monitor-plan SM4), all playful so Quiet mode silences them, all on by default:
     //  • WeatherReport       — a forecast line from the sensors in the chip's tooltip and the monitor's sensor column.
-    //  • PerchFeelsTheHeat   — the overlay's bird wears a scarf / fan / sweat drop / flush with the hottest sensor.
     //  • KitchenThermometer  — kitchen comparisons under hot sensors in the Resource monitor.
     public bool WeatherReport { get; set; } = true;
-    public bool PerchFeelsTheHeat { get; set; } = true;
     public bool KitchenThermometer { get; set; } = true;
 
     // The overlay temperature row's graph catches fire where it runs at or past TemperatureFireCelsius (playful, so

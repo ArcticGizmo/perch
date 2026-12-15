@@ -1800,13 +1800,9 @@ public partial class App : Application
         _settings?.SyncDisplayToggles();
     }
 
-    // The overlay's temperature chip wants sensor readings only while the strip and the chip are both on; the bird's
-    // heat badge wants them while it's on (both read the effective settings, so Quiet mode drops the bird's demand).
-    private void SyncSensorDemand(AppSettings s)
-    {
+    // The overlay's temperature row wants sensor readings only while the strip and the row are both on.
+    private void SyncSensorDemand(AppSettings s) =>
         _sensorHost?.SetDemand(SensorMonitorHost.ChipDemand, s.ShowSystemMetrics && s.ShowTemperature);
-        _sensorHost?.SetDemand(SensorMonitorHost.BirdDemand, s.PerchFeelsTheHeat);
-    }
 
     // Sauna: the first reading in which a sensor (one the user hasn't hidden) reports the firmware throttling.
     private bool _saunaRecorded;
