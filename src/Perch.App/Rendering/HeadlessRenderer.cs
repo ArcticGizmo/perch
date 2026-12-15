@@ -17,6 +17,7 @@ using Perch.Data;
 using Perch.Data.Hypertree;
 using Perch.Data.Replay;
 using Perch.Data.Resources;
+using Perch.Data.Sensors;
 using Perch.Data.Sprig;
 using Perch.Platform;
 
@@ -39,6 +40,8 @@ internal static class HeadlessRenderer
         // initial TextChanged) once saved throwaway defaults over the real settings file, which wiped the
         // developer's settings and re-ran the first-run Quick Start.
         AppSettings.DisablePersistence();
+        // Recordings the window probe starts go to the output folder, never the user's diagnostics folder.
+        Perch.Data.Resources.ResourceRecordingStore.RedirectTo(Path.Combine(outDir, "diagnostics"));
         // The statusline designer window Saves its profile library on close; posing it here must not write
         // over a real statusline.json (same hazard AppSettings.DisablePersistence guards against).
         Perch.Statusline.StatuslineStore.DisablePersistence();
@@ -62,6 +65,12 @@ internal static class HeadlessRenderer
         Perch.Theming.ThemeCatalog.RegisterImported(Theming.PaletteImport.All());
         Theming.Palette.Apply(Perch.Theming.ThemeCatalog.Resolve(themeId, null));
 
+        // The real Resource monitor window, shown and left to run its live sampler for a few seconds: the window's
+        // whole open path (newest recording loaded in the background, live ticks, sensors) under a real layout.
+        // PERCH_RENDER_PROBE=resource-window renders only this, for a quick loop.
+        RenderResourceWindow(outDir);
+        if (Environment.GetEnvironmentVariable("PERCH_RENDER_PROBE") == "resource-window") return 0;
+
         var canvas = new OverlayCanvas();
         canvas.SetShowPullRequests(true);
         canvas.SetShowJiraTickets(true);
@@ -70,6 +79,8 @@ internal static class HeadlessRenderer
         ResolveIdeIcons(canvas);   // real host-editor icons for IDE-hosted sample rows (fake paths → vector mark)
         canvas.UpdateUsage(SampleData.OrgUsages());
         canvas.UpdateSystemMetrics(new SystemMetrics(CpuPercent: 37.5, UsedRamBytes: 12_000_000_000, TotalRamBytes: 32_000_000_000));
+        foreach (var reading in SampleData.SensorHistory()) canvas.UpdateSensors(reading);
+        canvas.SetTemperatureFire(90);
         canvas.UpdateSessionMetrics(new Dictionary<string, SessionMetrics>
         {
             ["1234"] = new(CpuPercent: 24.0, RamBytes: 1_800_000_000, ProcessCount: 5),
@@ -583,6 +594,65 @@ internal static class HeadlessRenderer
         RenderControl(emptyProbe, Path.Combine(outDir, "overlay_empty_1x.png"), 96);
         RenderControl(emptyProbe, Path.Combine(outDir, "overlay_empty_1.5x.png"), 144);
 
+        // The temperature row at each heat level, over ten minutes of history ending at that reading: cool, warm, hot
+        // (on fire past 90), throttling (the SoC's passive limit under 100), a user-chosen sensor with a user label,
+        // the fire off, and no sensors at all (no row).
+        foreach (var (name, sensorSnap, chosen) in new (string, Perch.Platform.SensorSnapshot, string?)[]
+        {
+            ("cool", SampleData.Sensors(socC: 41) with { Temperatures = SampleData.Sensors(socC: 41).Temperatures.Where(t => t.Source != Perch.Platform.SensorSource.Gpu && !t.RawName.EndsWith("TGPU")).ToList() }, null),
+            ("warm", SampleData.Sensors(socC: 80), null),
+            ("hot", SampleData.Sensors(socC: 93), null),
+            ("throttling", SampleData.Sensors(socC: 97) with { Temperatures = SampleData.Sensors(socC: 97).Temperatures
+                .Select(t => t.RawName.EndsWith("TSOC") ? t with { PassiveLimitPercent = 62 } : t).ToList() }, null),
+            ("chosen", SampleData.Sensors(socC: 80), "disk:0"),
+            ("nofire", SampleData.Sensors(socC: 93), null),
+            ("early", SampleData.Sensors(socC: 81), null),
+            ("none", Perch.Platform.SensorSnapshot.Empty, null),
+        })
+        {
+            var tempProbe = new OverlayCanvas();
+            tempProbe.Update([]);
+            tempProbe.UpdateSystemMetrics(SampleData.SystemMetrics());
+            tempProbe.SetSensorPreferences(chosen is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["disk:0"] = "NVMe" },
+                [], chosen);
+            tempProbe.SetTemperatureFire(name == "nofire" ? null : 90);
+            if (sensorSnap.Temperatures.Count > 0)
+            {
+                double end = sensorSnap.Temperatures.First(t => t.RawName.EndsWith("TSOC")).Celsius;
+                // "early": only the last 15 readings (just over a minute), to show a young graph spanning the row.
+                var history = SampleData.SensorHistory(end).SkipLast(1);
+                if (name == "early") history = history.TakeLast(15);
+                foreach (var reading in history) tempProbe.UpdateSensors(reading);
+            }
+            tempProbe.UpdateSensors(sensorSnap with { AtUtc = DateTime.UtcNow.AddSeconds(1) });
+            RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1x.png"), 96);
+            if (name is "warm" or "hot") RenderControl(tempProbe, Path.Combine(outDir, $"overlay_temperature_{name}_1.5x.png"), 144);
+        }
+
+        // This machine's real sensors, through the platform reader: proves the PDH/NVML/IOCTL interop on this head.
+        {
+            var reader = PlatformServices.SensorReader;
+            var live = reader.Read(includeDisks: true);
+            var sensorLines = new List<string>
+            {
+                $"installed RAM: {ResourceFormat.Bytes(live.InstalledRamBytes)}",
+                $"temperatures: {live.Temperatures.Count} ({ThermalZones.Visible(live.Temperatures).Count} plausible)",
+            };
+            sensorLines.AddRange(live.Temperatures.Select(t =>
+                $"  {t.Id,-24} {t.Celsius,8:0.0} °C  {ThermalZones.Label(t),-28} level={ThermalZones.Level(t)} " +
+                $"passive={t.PassiveLimitPercent?.ToString("0") ?? "-"} warn={t.WarnCelsius?.ToString("0") ?? "-"} crit={t.CriticalCelsius?.ToString("0") ?? "-"}" +
+                (ThermalZones.IsPlausible(t) ? "" : "  (hidden: implausible)")));
+            sensorLines.Add($"gpus: {live.Gpus.Count}");
+            sensorLines.AddRange(live.Gpus.Select(g => $"  {g.Id} {g.Name} temp={g.Celsius} power={g.PowerWatts}W util={g.UtilizationPercent}%"));
+            File.WriteAllLines(Path.Combine(outDir, "sensors_live.txt"), sensorLines);
+            var liveProbe = new OverlayCanvas();
+            liveProbe.Update([]);
+            liveProbe.UpdateSystemMetrics(SampleData.SystemMetrics());
+            liveProbe.SetTemperatureFire(90);
+            liveProbe.UpdateSensors(live);
+            RenderControl(liveProbe, Path.Combine(outDir, "overlay_temperature_live_1x.png"), 96);
+        }
+
         // File links with no imported icon wear a drawn mark: a picture for an image, a folder, and a page for any
         // other file. An app link with no icon still shows its initials.
         var fileLinks = new List<QuickLink>
@@ -780,6 +850,147 @@ internal static class HeadlessRenderer
                 RenderControl(realBreakdown, Path.Combine(outDir, "resource_real_breakdown_1x.png"), 96);
             }
         }
+        // The live Summary (system-monitor-plan SM2): from the sample recording's last five minutes, then from this
+        // machine's real processes through the file-less live sampler, plus the sensor column under real readings.
+        {
+            var sample = SampleResourceRecording.Build();
+            sample.TrimTicksBefore(sample.Ticks[^1].AtUtc - Windows.ResourceMonitorWindow.LiveWindow);
+            // A unified-memory machine like the dev one, scaled to the sample's 32 GB: 48 GB installed, 15 GB of it the
+            // GPU's (4 GB in use), 1 GB firmware, 1.2 GB of system RAM borrowed by the GPU, and the browser and VS Code
+            // holding GPU memory.
+            var sampleAnalysis = ResourceAnalysis.Build(sample);
+            var sampleGpu = new Dictionary<int, GpuProcessUsage>();
+            foreach (var g in LiveSummary.Build(sampleAnalysis)?.Groups ?? [])
+                if (g.Group.Label is "Chrome" or "VS Code" && g.Procs.FirstOrDefault() is { } top)
+                    sampleGpu[top.Proc.Pid] = new GpuProcessUsage(g.Group.Label == "Chrome" ? 1_400_000_000 : 300_000_000, g.Group.Label == "Chrome" ? 18 : 3);
+            var sampleSensors = SampleData.Sensors() with { InstalledRamBytes = 48L << 30 };
+            sampleSensors = sampleSensors with
+            {
+                Adapters = [new GpuMemoryAdapter("luid_0x00000000_0x00023d20", "NVIDIA RTX Spark N1X", 15L << 30, 4L << 30, 16L << 30, 1_288_490_188, 7)],
+                GpuProcesses = sampleGpu,
+            };
+            var sampleSummary = LiveSummary.Build(sampleAnalysis, sampleSensors, SampleData.LinuxVm());
+            var summaryView = new LiveSummaryView { Width = 820 };
+            summaryView.SetSummary(sampleSummary);
+            // Open the sessions too: their processes are a tree (claude → node → …), each with its share of the whole group.
+            foreach (var g in sampleSummary?.Groups.Where(g => g.Group.Kind == ResourceGroupKind.Session) ?? [])
+                summaryView.Expand(g.Group.Key);
+            // And Docker / WSL, for what's inside its VM (SM6).
+            foreach (var g in sampleSummary?.Groups.Where(g => g.Vm is not null) ?? [])
+                summaryView.Expand(g.Group.Key);
+            RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1x.png"), 96);
+            RenderControl(summaryView, Path.Combine(outDir, "resource_summary_1.5x.png"), 144);
+            var placeholder = new LiveSummaryView { Width = 820 };
+            RenderControl(placeholder, Path.Combine(outDir, "resource_summary_measuring_1x.png"), 96);
+
+            var liveRecording = new ResourceRecording();
+            PlatformServices.SensorReader.Read(includeDisks: false, includeGpuDetail: true);   // primes the GPU engine rate
+            using (var live = new ResourceRecorder(PlatformServices.ProcessTable, PlatformServices.SystemMetrics, null,
+                       Environment.ProcessId, TimeSpan.FromSeconds(1)) { ManualTicks = true, KeepAllProcesses = true })
+            {
+                live.RecordWritten += liveRecording.Add;
+                // This machine's running Claude sessions, as the app's session scan would tag them.
+                live.SetSessions(LiveSessionTags());
+                live.Start();
+                for (int i = 0; i < 3; i++)
+                {
+                    live.SampleOnce();
+                    Thread.Sleep(1000);
+                }
+                live.SampleOnce();
+            }
+            var liveSensors = PlatformServices.SensorReader.Read(includeDisks: false, includeGpuDetail: true);
+            // Inside this machine's WSL VM and Docker, read twice a couple of seconds apart for the containers' CPU.
+            var vmWatch = System.Diagnostics.Stopwatch.StartNew();
+            var vmFirst = LinuxVmSnapshot.Parse(PlatformServices.LinuxVmReader.Read(wslVm: true));
+            long vmFirstMs = vmWatch.ElapsedMilliseconds;
+            Thread.Sleep(2000);
+            vmWatch.Restart();
+            var vmRaw = PlatformServices.LinuxVmReader.Read(wslVm: true);
+            long vmSecondMs = vmWatch.ElapsedMilliseconds;
+            var liveVm = LinuxVmSnapshot.Parse(vmRaw).WithCpuFrom(vmFirst, Environment.ProcessorCount);
+            var liveSummary = LiveSummary.Build(ResourceAnalysis.Build(liveRecording), liveSensors, liveVm);
+            var liveView = new LiveSummaryView { Width = 820 };
+            liveView.SetSummary(liveSummary);
+            // Real program icons, resolved up front (the window's worker would fill them in over a moment).
+            var iconCache = new Services.ProcessIconCache(PlatformServices.ProcessTable, PlatformServices.AppIconProvider);
+            var iconWatch = System.Diagnostics.Stopwatch.StartNew();
+            var allLive = liveSummary is null ? [] : liveSummary.Groups.Concat(liveSummary.MoreGroups).ToList();
+            var iconProcs = allLive.SelectMany(g => g.Procs.Take(3)).Concat(allLive.Take(2).SelectMany(g => g.Procs.Take(14))).Distinct().ToList();
+            iconCache.Prime(iconProcs.Select(p => p.Proc));
+            int withPath = iconProcs.Count(p => PlatformServices.ProcessTable.ReadImagePath(p.Proc.Pid) is not null);
+            File.WriteAllLines(Path.Combine(outDir, "resource_summary_icons.txt"),
+            [
+                $"primed {iconProcs.Count} processes in {iconWatch.ElapsedMilliseconds} ms; image path for {withPath}",
+                .. iconProcs.Take(25).Select(p => $"  {p.Proc.Pid,6} {p.Proc.Name,-28} {PlatformServices.ProcessTable.ReadImagePath(p.Proc.Pid) ?? "(none)"}"),
+            ]);
+            liveView.Icons = iconCache;
+            liveView.PerchSessionPids = LiveSessionTags().Select(t => t.Pid).Take(1).ToHashSet();   // pretend the first is Perch-run
+            // The list searched for "claude" (the box itself shows in the window probe; a posed TextBox raises its
+            // TextChanged late, so the filter is set directly here).
+            var searchView = new LiveSummaryView { Width = 820, Icons = iconCache, Filter = "claude" };
+            searchView.SetSummary(liveSummary);
+            RenderControl(searchView, Path.Combine(outDir, "resource_summary_search_1x.png"), 96);
+            if (liveSummary?.Groups.FirstOrDefault(g => g.Vm is not null) is { } vmGroup)
+            {
+                var vmView = new LiveSummaryView { Width = 820 };
+                vmView.SetSummary(liveSummary);
+                vmView.Expand(vmGroup.Group.Key);
+                RenderControl(vmView, Path.Combine(outDir, "resource_summary_live_vm_1x.png"), 96);
+            }
+            File.WriteAllLines(Path.Combine(outDir, "resource_summary_live_vm.txt"),
+            [
+                $"read ms: first {vmFirstMs}, second {vmSecondMs}",
+                $"distros running: {string.Join(", ", vmRaw.RunningDistros)}; meminfo via {vmRaw.Distro ?? "-"}; docker info {(vmRaw.DockerInfo is null ? "no" : "yes")}; stats {vmRaw.DockerStats.Count}; wslconfig {(vmRaw.WslConfig is null ? "none" : "present")}",
+                $"mem: {liveVm.Mem}",
+                $"docker running {liveVm.DockerRunning}, in WSL {liveVm.DockerInWsl}, autoMemoryReclaim {liveVm.AutoMemoryReclaim ?? "(unset)"}",
+                .. liveVm.Containers.Select(c => $"  {c.Name,-50} {c.Image,-32} mem {ResourceFormat.Bytes(c.Memory),8} cache {ResourceFormat.Bytes(c.Cache),8} cpu {(c.Cpu is { } p ? p.ToString("0.00") + "%" : "-")}"),
+                .. (liveSummary?.Groups.Where(g => g.Vm is not null) ?? []).SelectMany(g => new[]
+                {
+                    $"group {g.Group.Label}: {g.Vm!.VmProcess} {ResourceFormat.Bytes(g.Vm.VmBytes)}",
+                    "bands: " + string.Join(" | ", g.Vm.Bands.Select(b => $"{b.Label} {ResourceFormat.Bytes(b.Bytes)}")),
+                    $"advice: {g.Vm.Advice ?? "-"}",
+                }),
+                $"verdict: {liveSummary?.Verdict.Headline} | {liveSummary?.Verdict.Detail}",
+            ]);
+            // The biggest group (flat, heaviest first) and the first small one with a tree, if any.
+            if (liveSummary?.Groups.FirstOrDefault() is { } firstGroup) liveView.Expand(firstGroup.Group.Key);
+            // A big group opened past "+N more", then closed again by "Show fewer" is the same as the first render.
+            if (liveSummary?.Groups.FirstOrDefault(g => g.Procs.Count > 12) is { } bigGroup)
+            {
+                var allView = new LiveSummaryView { Width = 820 };
+                allView.SetSummary(liveSummary);
+                allView.ExpandAll(bigGroup.Group.Key);
+                RenderControl(allView, Path.Combine(outDir, "resource_summary_live_all_1x.png"), 96);
+            }
+            if (liveSummary?.Groups.FirstOrDefault(g => g.Procs.Count is > 1 and <= 12 && g.Procs.Any(p => p.Depth > 0)) is { } treeGroup)
+                liveView.Expand(treeGroup.Group.Key);
+            RenderControl(liveView, Path.Combine(outDir, "resource_summary_live_1x.png"), 96);
+            if (liveSummary is { } ls)
+                File.WriteAllLines(Path.Combine(outDir, "resource_summary_live.txt"),
+                [
+                    $"{ls.Verdict.Headline} | {ls.Verdict.Detail}",
+                    $"cpu {ls.Cpu:0.0}%  ram {ResourceFormat.Bytes(ls.RamUsed)} / {ResourceFormat.Bytes(ls.RamTotal)}  commit {ResourceFormat.Bytes(ls.CommitUsed)} / {ResourceFormat.Bytes(ls.CommitLimit)}  processes {ls.ProcessCount}",
+                    "memory bar: " + string.Join(" | ", ls.Memory.Select(m => $"{m.Label} {ResourceFormat.Bytes(m.Bytes)}")),
+                    $"layout: {ls.Layout}",
+                    "adapters: " + string.Join(" | ", liveSensors.Adapters.Select(a =>
+                        $"{a.Name} {a.Luid} dedicated {ResourceFormat.Bytes(a.DedicatedUsedBytes)}/{ResourceFormat.Bytes(a.DedicatedBytes)} shared {ResourceFormat.Bytes(a.SharedUsedBytes)}/{ResourceFormat.Bytes(a.SharedBytes)} util {a.UtilizationPercent}")),
+                    "top GPU processes: " + string.Join(", ", liveSensors.GpuProcesses.OrderByDescending(kv => kv.Value.CommittedBytes).Take(6)
+                        .Select(kv => $"{kv.Key} {ResourceFormat.Bytes(kv.Value.CommittedBytes)} {kv.Value.UtilizationPercent:0.0}%")),
+                    .. ls.Groups.Select(g => $"  {g.Group.Label,-40} cpu {g.Cpu,6:0.0}%  mem {ResourceFormat.Bytes(g.Memory),8}  procs {g.Procs.Count}  gpu {ResourceFormat.Bytes(g.GpuMemory)} {g.GpuPercent:0.0}%"),
+                ]);
+
+            var sensorSettings = new AppSettings();
+            sensorSettings.SensorLabels[@"tz:\_TZ.TS1P"] = "Big cores";
+            sensorSettings.HiddenSensors.Add(@"tz:\_TZ.TGPU");
+            sensorSettings.TemperatureChipSensor = "disk:0";
+            var panel = new SensorsPanel(sensorSettings) { Width = 340 };
+            panel.SetMachine(72, 0.8);   // gusty and humid, for the weather line
+            for (int i = 0; i < 12; i++) panel.Update(sampleSensors with { Temperatures = SampleData.Sensors(socC: 74 + 6 * Math.Sin(i / 2.0)).Temperatures });
+            RenderControl(new Border { Background = Palette.SurfaceSunkenBrush, Child = panel, Width = 340 },
+                Path.Combine(outDir, "resource_sensors_1x.png"), 96);
+        }
+
         // The process table's native reads, against this process only: proves the interop layouts on this head.
         var table = PlatformServices.ProcessTable;
         var self = table.Read(Environment.ProcessId);
@@ -1871,6 +2082,132 @@ internal static class HeadlessRenderer
         }
         if (SampleData.Sessions().Any(s => s.IsDesktop))
             c.SetOriginIcon(OverlayCanvas.DesktopOriginKey, provider.GetIconFile("Claude", null, null, 32));    }
+
+    // ~/.claude/sessions/{pid}.json: pid, session id and folder, labelled by the folder's name.
+    private static SessionTag[] LiveSessionTags()
+    {
+        var tags = new List<SessionTag>();
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "sessions");
+            foreach (var file in Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json") : [])
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+                    var root = doc.RootElement;
+                    if (!root.TryGetProperty("pid", out var pid) || !pid.TryGetInt32(out var p)) continue;
+                    string id = root.TryGetProperty("sessionId", out var sid) ? sid.GetString() ?? "" : "";
+                    string cwd = root.TryGetProperty("cwd", out var c) ? c.GetString() ?? "" : "";
+                    tags.Add(new SessionTag(p, id, Path.GetFileName(cwd.TrimEnd('\\', '/')), cwd, null));
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return tags.ToArray();
+    }
+
+    private static void RenderResourceWindow(string outDir)
+    {
+        var log = new List<string>();
+        try
+        {
+            // NVML loads only while the Resource monitor is open (detail reads) and is freed after: check this
+            // process's own module list before any sensor read, then around a plain, a detail and another plain read.
+            var nvmlInspector = PlatformServices.ProcessInspector;
+            bool NvmlLoaded() => nvmlInspector.ReadDeep(Environment.ProcessId).Read?.Modules.Any(m => m.Name.Equals("nvml.dll", StringComparison.OrdinalIgnoreCase)) == true;
+            bool initially = NvmlLoaded();
+            PlatformServices.SensorReader.Read(includeDisks: false);
+            bool afterPlain = NvmlLoaded();
+            var detailRead = PlatformServices.SensorReader.Read(includeDisks: false, includeGpuDetail: true);
+            bool afterDetail = NvmlLoaded();
+            PlatformServices.SensorReader.Read(includeDisks: false);
+            bool afterRelease = NvmlLoaded();
+            log.Add($"nvml loaded: before any read {initially}, after a plain read {afterPlain}, after a detail read {afterDetail} ({detailRead.Gpus.Count} NVML devices), after the next plain read {afterRelease}");
+
+            // The sample Summary at 1.5×, which once drew everything below the memory bar at 2.25×.
+            var sample = SampleResourceRecording.Build();
+            sample.TrimTicksBefore(sample.Ticks[^1].AtUtc - Windows.ResourceMonitorWindow.LiveWindow);
+            var scaled = new LiveSummaryView { Width = 820 };
+            scaled.SetSummary(LiveSummary.Build(ResourceAnalysis.Build(sample)));
+            RenderControl(scaled, Path.Combine(outDir, "resource_window_summary_scaled_1.5x.png"), 144);
+
+            var sensors = new SensorMonitorHost(PlatformServices.SensorReader);
+            var w = new Windows.ResourceMonitorWindow(sensors, new AppSettings(), () => { }) { Width = 1180, Height = 880 };
+            w.Show();
+            void Pump(double seconds, string png)
+            {
+                for (var until = DateTime.UtcNow.AddSeconds(seconds); DateTime.UtcNow < until; Thread.Sleep(50))
+                    Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                if (w.CaptureRenderedFrame() is { } frame)
+                {
+                    using var fs = File.Create(Path.Combine(outDir, png));
+                    frame.Save(fs);
+                }
+                log.Add($"{png}: ok");
+            }
+            Pump(7, "resource_window_summary_1x.png");
+            w.SetPausedForRender(true);
+            Pump(3, "resource_window_paused_1x.png");
+            w.SetPausedForRender(false);
+            w.ShowPageForRender("Recording");
+            Pump(2, "resource_window_recording_1x.png");
+            w.ShowPageForRender("Summary");
+            Pump(3, "resource_window_summary_again_1x.png");
+            // Start a recording (it switches to the Recording page), then go back to Live while it runs.
+            w.ToggleRecordingForRender();
+            Pump(6, "resource_window_recording_live_1x.png");
+            w.ShowPageForRender("Summary");
+            Pump(5, "resource_window_live_while_recording_1x.png");
+            w.ToggleRecordingForRender();
+            w.Close();
+            sensors.Dispose();
+
+            // The process inspector on this very process (one the user owns): threads, memory and modules for real.
+            var inspector = PlatformServices.ProcessInspector;
+            var threads = inspector.ReadThreads(Environment.ProcessId);
+            var (deep, deepError) = inspector.ReadDeep(Environment.ProcessId);
+            log.Add($"inspector: {threads?.Count ?? -1} threads, {threads?.Count(t => t.StartAddress != 0) ?? 0} with start addresses; deep error: {deepError ?? "none"}");
+            if (deep is not null)
+            {
+                var ws = ProcessMemoryMath.Compose(deep.WorkingSet, deep.PageSize);
+                log.Add($"  modules {deep.Modules.Count}, regions {deep.Regions.Count}, ws pages {deep.WorkingSet.Length}: private {ResourceFormat.Bytes(ws.Private)}, sole {ResourceFormat.Bytes(ws.ShareableSole)}, shared {ResourceFormat.Bytes(ws.Shared)}, proportional {ResourceFormat.Bytes(ws.Proportional)}");
+                foreach (var g in ProcessMemoryMath.Group(deep.Regions, deep.WorkingSet, deep.PageSize).Take(6))
+                    log.Add($"  {g.Kind,-8} {g.Name,-60} committed {ResourceFormat.Bytes(g.Committed),8} resident {ResourceFormat.Bytes(g.Resident),8} regions {g.Regions}");
+                foreach (var r in ProcessMemoryMath.Threads(threads ?? [], null, 0, 1, deep.Modules).Take(5))
+                    log.Add($"  thread {r.Thread.Tid} cpu {r.Thread.Cpu.TotalSeconds:0.00}s start {r.StartModule}+0x{r.StartOffset:x} {ProcessMemoryMath.StateText(r.Thread.State, r.Thread.WaitReason)}");
+            }
+            log.Add($"refused lsass: {ProcessInspection.Refuses(700, "lsass.exe") is not null}");
+
+
+            var iw = new Windows.ProcessInspectorWindow(inspector) { Width = 900, Height = 760 };
+            iw.Show();
+            iw.Inspect(Environment.ProcessId, "perch", Environment.CommandLine);
+            foreach (var (tab, png, seconds) in new[] { (0, "process_inspector_threads_1x.png", 5.0), (1, "process_inspector_memory_1x.png", 1.0), (2, "process_inspector_modules_1x.png", 1.0) })
+            {
+                iw.ShowTabForRender(tab);
+                for (var until = DateTime.UtcNow.AddSeconds(seconds); DateTime.UtcNow < until; Thread.Sleep(50))
+                    Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                if (iw.CaptureRenderedFrame() is { } frame)
+                {
+                    using var fs = File.Create(Path.Combine(outDir, png));
+                    frame.Save(fs);
+                }
+                log.Add($"{png}: ok");
+            }
+            iw.Close();
+        }
+        catch (Exception ex)
+        {
+            log.Add(ex.ToString());
+        }
+        File.WriteAllLines(Path.Combine(outDir, "resource_window.txt"), log);
+    }
 
     private static void RenderControl(Control control, string path, double dpi)
     {

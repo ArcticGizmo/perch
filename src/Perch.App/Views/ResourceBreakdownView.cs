@@ -60,6 +60,9 @@ internal sealed class ResourceBreakdownView : Control
 
     public override void Render(DrawingContext ctx)
     {
+        // A hidden page's view still gets Render calls before it has ever been laid out (Avalonia paints dirty
+        // visuals whether or not they show): nothing to paint at zero width, and the layout maths assumes room.
+        if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
         ctx.FillRectangle(Palette.FormBgBrush, new Rect(Bounds.Size));
         Draw(ctx, Bounds.Width);
     }
@@ -329,9 +332,14 @@ internal sealed class ResourceBreakdownView : Control
         InvalidateVisual();
     }
 
+    /// <summary>"Inspect process…" from a process row's right-click menu (the window checks it is still running).</summary>
+    public event Action<ResourceProc>? InspectRequested;
+
     private void ShowProcMenu(ResourceProc proc)
     {
-        var items = new List<Control>();
+        var inspect = new MenuItem { Header = "Inspect process (if still running)…" };
+        inspect.Click += (_, _) => InspectRequested?.Invoke(proc);
+        var items = new List<Control> { inspect, new Separator() };
         void Copy(string header, string text)
         {
             var item = new MenuItem { Header = header };

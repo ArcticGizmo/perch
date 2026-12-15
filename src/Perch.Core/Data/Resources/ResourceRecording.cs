@@ -67,6 +67,53 @@ public sealed class ResourceRecording
         return best;
     }
 
+    /// <summary>Drops ticks older than <paramref name="cutoffUtc"/>: the live Summary keeps a rolling window. Process
+    /// records stay (later ticks may still name them, and attribution walks their parents).</summary>
+    public void TrimTicksBefore(DateTime cutoffUtc)
+    {
+        int drop = 0;
+        while (drop < _ticks.Count && _ticks[drop].AtUtc < cutoffUtc) drop++;
+        if (drop == 0) return;
+        _ticks.RemoveRange(0, drop);
+        Version++;
+    }
+
+    /// <summary>Drops process records no remaining tick names and that aren't an ancestor of one that is: for the live
+    /// Summary's rolling window, whose sampler keeps every process, so records would otherwise pile up with churn.
+    /// Returns how many were dropped.</summary>
+    public int PruneUnreferencedProcs()
+    {
+        var keep = new HashSet<int>();
+        foreach (var t in _ticks)
+            foreach (var p in t.Procs)
+                keep.Add(p.Id);
+        foreach (var id in keep.ToList())
+        {
+            if (!_procs.TryGetValue(id, out var cur)) continue;
+            for (int depth = 0; depth < 32; depth++)
+            {
+                if (cur.ParentPid == cur.Pid || cur.ParentPid == 0) break;
+                var parent = ProcByPid(cur.ParentPid, cur.StartUtc);
+                if (parent is null || !keep.Add(parent.Id)) break;
+                cur = parent;
+            }
+        }
+        var drop = _procs.Keys.Where(id => !keep.Contains(id)).ToList();
+        if (drop.Count == 0) return 0;
+        foreach (var id in drop)
+        {
+            var p = _procs[id];
+            _procs.Remove(id);
+            if (_procsByPid.TryGetValue(p.Pid, out var list))
+            {
+                list.RemoveAll(x => x.Id == id);
+                if (list.Count == 0) _procsByPid.Remove(p.Pid);
+            }
+        }
+        Version++;
+        return drop.Count;
+    }
+
     /// <summary>A copy that stops here, for building an analysis on a worker while the live recording keeps growing on
     /// the UI thread. The records themselves are immutable and shared; only the collections are copied.</summary>
     public ResourceRecording Snapshot()

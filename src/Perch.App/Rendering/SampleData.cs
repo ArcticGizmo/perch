@@ -235,6 +235,59 @@ internal static class SampleData
             .ToList();
     }
 
+    /// <summary>A sensor reading for the strip's temperature chip: firmware zones (one implausible power "zone"
+    /// the filter must drop), an NVIDIA GPU and an NVMe disk, shaped like the dev machine's.</summary>
+    public static Perch.Platform.SensorSnapshot Sensors(double socC = 80) =>
+        new(DateTime.UtcNow,
+        [
+            new(@"tz:\_TZ.TSOC", @"\_TZ.TSOC", Perch.Platform.SensorSource.ThermalZone, socC, PassiveLimitPercent: 100),
+            new(@"tz:\_TZ.TS1P", @"\_TZ.TS1P", Perch.Platform.SensorSource.ThermalZone, socC - 2, PassiveLimitPercent: 100),
+            new(@"tz:\_TZ.TGPU", @"\_TZ.TGPU", Perch.Platform.SensorSource.ThermalZone, 58, PassiveLimitPercent: 100),
+            new(@"tz:\_TZ.PSOC", @"\_TZ.PSOC", Perch.Platform.SensorSource.ThermalZone, 3899),
+            new("gpu:nvml:0", "NVIDIA RTX Spark N1X", Perch.Platform.SensorSource.Gpu, 57),
+            new("disk:0", "Micron 3500 NVMe 2TB", Perch.Platform.SensorSource.Disk, 39, WarnCelsius: 86, CriticalCelsius: 88),
+        ],
+        [new("gpu:nvml:0", "NVIDIA RTX Spark N1X", 57, 2.03, 4)],
+        128L * 1024 * 1024 * 1024);
+
+    /// <summary>Ten minutes of readings for the temperature row's graph, 5 s apart: the SoC idling in the low 70s,
+    /// then a build pushing it up to <paramref name="endC"/> over the last two minutes (past 90 the line catches fire).
+    /// The newest reading is <see cref="Sensors"/> at <paramref name="endC"/>.</summary>
+    public static IReadOnlyList<Perch.Platform.SensorSnapshot> SensorHistory(double endC = 94, int count = 120)
+    {
+        var rng = new Random(3);
+        var now = DateTime.UtcNow;
+        var list = new List<Perch.Platform.SensorSnapshot>(count);
+        for (int i = 0; i < count; i++)
+        {
+            int fromEnd = count - 1 - i;
+            double idle = Math.Min(endC, 72) + 2 * Math.Sin(i / 9.0);
+            double soc = fromEnd >= 24 ? idle : endC - (endC - idle) * fromEnd / 24.0;
+            if (fromEnd > 0) soc += (rng.NextDouble() - 0.5) * 2.4;
+            list.Add(Sensors(socC: fromEnd == 0 ? endC : soc) with { AtUtc = now.AddSeconds(-5 * fromEnd) });
+        }
+        return list;
+    }
+
+    /// <summary>Inside the sample's 7 GB <c>vmmem</c> (system-monitor-plan SM6): Linux using 4.5 GB of a 16 GB VM, a
+    /// compose project's containers holding 1.2 GB of it, 2.1 GB of file cache, and the rest freed but not returned.</summary>
+    public static Perch.Data.Resources.LinuxVmSnapshot LinuxVm()
+    {
+        const long MB = 1L << 20, GB = 1L << 30;
+        var containers = new (string name, string image, long mem, double cpu)[]
+        {
+            ("billing-db-1", "postgres:18", 420 * MB, 1.8), ("billing-search-1", "getmeili/meilisearch:v1.46", 310 * MB, 0.4),
+            ("billing-queue-1", "rabbitmq:4-management", 190 * MB, 0.6), ("billing-api-1", "billing-api:dev", 150 * MB, 3.2),
+            ("billing-redis-1", "valkey/valkey:latest", 80 * MB, 0.1), ("billing-files-1", "nginx:1.27.3-alpine", 50 * MB, 0),
+        };
+        return new(DateTime.UtcNow, ["docker-desktop"], "docker-desktop",
+            new Perch.Data.Resources.LinuxMemInfo(16 * GB, 16 * GB - 4608 * MB, 200 * MB, 1950 * MB, 1800 * MB, 300 * MB, 20 * MB, 40 * MB),
+            DockerRunning: true, DockerInWsl: true,
+            containers.Select((c, i) => new Perch.Data.Resources.DockerContainer($"c{i}", c.name, c.image, "billing", c.mem, 64 * MB, 1)
+                { Cpu = c.cpu }).ToList(),
+            AutoMemoryReclaim: null);
+    }
+
     /// <summary>Whole-machine CPU + RAM strip reading for the metrics header.</summary>
     public static SystemMetrics SystemMetrics() =>
         new(CpuPercent: 37.5, UsedRamBytes: 12_000_000_000, TotalRamBytes: 32_000_000_000);

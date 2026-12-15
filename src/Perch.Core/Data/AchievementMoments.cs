@@ -9,4 +9,7 @@ internal static class AchievementMoments
 {
     /// <summary>The overlay had more session rows than its monitor could fit, so the list became a scroller.</summary>
     public const string SessionListOverflowed = "session-list-overflowed";
+
+    /// <summary>A temperature sensor Perch was reading reported the firmware throttling to cool down.</summary>
+    public const string SensorThrottled = "sensor-throttled";
 }

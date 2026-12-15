@@ -69,6 +69,10 @@ public interface IProcessTable
     /// <summary>Cumulative processor times including interrupt/DPC time, or null when the platform can't say.</summary>
     ProcessorTimes? ReadProcessorTimes() => null;
 
+    /// <summary>The process's executable as a drive path, or null when it has exited or has none (the kernel, a
+    /// minimal process). For its icon. Windows answers for any process without opening it.</summary>
+    string? ReadImagePath(int pid) => null;
+
     /// <summary>The running services by the pid hosting them, so a generic service host (<c>svchost</c>) can be
     /// named by what it runs. Empty when the platform has no such notion or the lookup fails.</summary>
     IReadOnlyDictionary<int, IReadOnlyList<ServiceInfo>> ReadServices() => new Dictionary<int, IReadOnlyList<ServiceInfo>>();

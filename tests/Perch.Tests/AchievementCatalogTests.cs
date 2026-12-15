@@ -295,4 +295,18 @@ public class AchievementCatalogTests
         Assert.Equal("Standing Room Only", earned.Name);
         Assert.Equal(AchievementTier.Gold, earned.Tier);
     }
+
+    [Fact]
+    public void Sauna_StaysMaskedUntilASensorThrottles()
+    {
+        var locked = Fam(Eval(Report(sessions: 5_000, prompts: 100_000)), "sauna");
+        Assert.True(locked.Secret);
+        Assert.False(locked.Earned);
+
+        var moments = new HashSet<string> { AchievementMoments.SensorThrottled };
+        var earned = Fam(AchievementCatalog.Evaluate(Report(), null, true, moments), "sauna");
+        Assert.True(earned.Earned);
+        Assert.Equal("Sauna", earned.Name);
+        Assert.Equal(AchievementTier.Silver, earned.Tier);
+    }
 }

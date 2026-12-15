@@ -9,6 +9,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.6.29] - 2026-12-15
+
+- Temperature row on the overlay, with a ten-minute heat graph
+- The graph burns past a fire threshold you set (Quiet mode puts it out)
+- Resource monitor opens on Live: names what's busy, no recording needed
+- Pause the live view for a closer look (it keeps sampling underneath)
+- Memory bar covers every installed gigabyte, the GPU's share included
+- GPU memory and load per app and process
+- Inside Docker / WSL: containers, file cache, memory not yet handed back
+- Process inspector: threads, memory map and modules
+- Program icons on every row; Claude sessions wear the Claude mark
+- Search processes, commands and PIDs (Ctrl+F)
+- Claude sessions always listed, however idle
+- Delete old recordings from the Recordings menu
+- Sensor column with sparklines, renames and hiding
+- A weather report for your machine, and kitchen comparisons for hot sensors
+- A new hidden achievement (it gets warm in here)
+
+---
+
 ## [v0.6.28] - 2026-12-13
 
 - Remembar on the overlay: overdue, coming up and later in one line, above Hypertree

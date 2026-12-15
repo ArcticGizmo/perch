@@ -399,7 +399,7 @@ public sealed class ResourceRecorderTests : IDisposable
         advance(); recorder.SampleOnce();
         recorder.Stop();
 
-        var loaded = ResourceRecording.Load(recorder.FilePath);
+        var loaded = ResourceRecording.Load(recorder.FilePath!);
         Assert.NotNull(loaded.Header);
         Assert.Equal(2, loaded.Ticks.Count);
         Assert.Equal(records.OfType<ResourceProc>().Count(), loaded.Procs.Count);

@@ -419,6 +419,29 @@ internal sealed class AppSettings
     public bool ShowSessionMetrics       { get; set; }
     public bool IncludeSubprocessMetrics { get; set; }
 
+    // Temperature row on the system metrics strip, under CPU and RAM with a graph of the last ten minutes (it was a
+    // chip beside the bars until the feedback round after SM6). Only shows while ShowSystemMetrics is on and at least
+    // one sensor reads; on by default so turning the strip on brings it.
+    //  • SensorLabels          — the user's own name for a sensor, keyed by TemperatureReading.Id.
+    //  • HiddenSensors         — sensor ids left out of the chip, its tooltip and the hottest-sensor pick.
+    //  • TemperatureChipSensor — the sensor the chip shows; null = the hottest visible one.
+    // The three are edited from the chip's right-click menu, not the Settings window.
+    public bool ShowTemperature { get; set; } = true;
+    public Dictionary<string, string> SensorLabels { get; set; } = new();
+    public List<string> HiddenSensors { get; set; } = new();
+    public string? TemperatureChipSensor { get; set; }
+
+    // The sensors' whimsy (system-monitor-plan SM4), all playful so Quiet mode silences them, all on by default:
+    //  • WeatherReport       — a forecast line from the sensors in the chip's tooltip and the monitor's sensor column.
+    //  • KitchenThermometer  — kitchen comparisons under hot sensors in the Resource monitor.
+    public bool WeatherReport { get; set; } = true;
+    public bool KitchenThermometer { get; set; } = true;
+
+    // The overlay temperature row's graph catches fire where it runs at or past TemperatureFireCelsius (playful, so
+    // Quiet mode puts it out). The threshold is in °C whatever unit the readings show in.
+    public bool TemperatureFire { get; set; } = true;
+    public int TemperatureFireCelsius { get; set; } = 90;
+
     // Experimental. When on, idle (waiting-for-the-lead) teammates are dropped from the overlay roster
     // instead of lingering as greyed rows — only teammates actively working are shown. Purely a display
     // filter: the teammates are still tracked, and a hidden one reappears the moment it starts working

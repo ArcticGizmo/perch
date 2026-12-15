@@ -210,6 +210,12 @@ internal static class SettingsRegistry
             PreviewTarget.SystemMetrics, nameof(AppSettings.ShowSystemMetrics),
             s => s.ShowSystemMetrics, (s, v) => s.ShowSystemMetrics = v),
 
+        Toggle("temperature-chip", "Temperature",
+            "A temperature row under the system metrics bars: the last ten minutes as a graph and the reading now, from the hottest sensor (or the one you pick from its right-click menu), coloured by how hot it is. Hover for every sensor. Needs System metrics.",
+            SettingSurface.SystemMetrics, ["temperature", "temp", "thermal", "heat", "hot", "sensor", "gpu", "disk", "throttle", "throttling", "celsius"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.ShowTemperature),
+            s => s.ShowTemperature, (s, v) => s.ShowTemperature = v),
+
         Toggle("session-metrics", "Per-session metrics",
             "A CPU/RAM mini-bar on each session row.",
             SettingSurface.SystemMetrics, ["cpu", "ram", "memory", "session", "per-session", "mini", "bar"],
@@ -372,6 +378,30 @@ internal static class SettingsRegistry
             SettingSurface.Whimsy, ["bird", "mood", "reacts", "whimsy", "perch", "emotion"],
             PreviewTarget.PerchReacts, nameof(AppSettings.PerchReacts),
             s => s.PerchReacts, (s, v) => s.PerchReacts = v, playful: true),
+
+        Toggle("weather-report", "Perch weather report",
+            "A forecast for your machine from its sensors (\"Hot and sticky over the SoC at 88°, gusty CPU winds\"), in the temperature row's tooltip and the Resource monitor.",
+            SettingSurface.Whimsy, ["weather", "forecast", "temperature", "sensor", "fun", "whimsy", "heat"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.WeatherReport),
+            s => s.WeatherReport, (s, v) => s.WeatherReport = v, playful: true),
+
+        Toggle("kitchen-thermometer", "Kitchen thermometer",
+            "Kitchen comparisons under hot sensors in the Resource monitor (\"could poach an egg\").",
+            SettingSurface.Whimsy, ["kitchen", "egg", "steak", "temperature", "sensor", "fun", "whimsy"],
+            PreviewTarget.None, nameof(AppSettings.KitchenThermometer),
+            s => s.KitchenThermometer, (s, v) => s.KitchenThermometer = v, playful: true),
+
+        Toggle("temperature-fire", "Temperature on fire",
+            "While the reading is past the fire threshold, the temperature graph's edge flickers, small flame tips rise along the hot stretch and sparks lift off it.",
+            SettingSurface.Whimsy, ["fire", "flame", "flames", "burn", "temperature", "graph", "hot", "whimsy", "heat"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.TemperatureFire),
+            s => s.TemperatureFire, (s, v) => s.TemperatureFire = v, playful: true),
+
+        Stepper("temperature-fire-threshold", "Fire threshold (°C)",
+            "The temperature, in °C, past which the temperature graph burns.",
+            SettingSurface.Whimsy, ["fire", "flame", "threshold", "temperature", "celsius", "degrees", "hot"],
+            PreviewTarget.SystemMetrics, nameof(AppSettings.TemperatureFireCelsius),
+            s => s.TemperatureFireCelsius, (s, v) => s.TemperatureFireCelsius = v),
 
         Toggle("notify-achievement", "Achievement reveal card",
             "Full-screen card reveal when new achievement badges unlock.",
