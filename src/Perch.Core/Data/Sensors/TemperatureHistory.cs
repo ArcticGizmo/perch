@@ -52,14 +52,12 @@ public sealed class TemperatureHistory
         return series;
     }
 
-    /// <summary>The graph's vertical range for a series: a little room either side, at least 10° tall so a steady
-    /// reading draws flat rather than as noise, and (when <paramref name="fireAt"/> is reached) extra room on top for
-    /// the flames.</summary>
-    public static (double Low, double High) Range(IReadOnlyList<double> series, double? fireAt = null)
+    /// <summary>The graph's vertical range for a series: a little room either side, and at least 10° tall so a steady
+    /// reading draws flat rather than as noise.</summary>
+    public static (double Low, double High) Range(IReadOnlyList<double> series)
     {
         if (series.Count == 0) return (30, 100);
         double lo = Math.Floor(series.Min() - 2), hi = Math.Ceiling(series.Max() + 2);
-        if (fireAt is { } f && series.Max() >= f) hi += 6;
         if (hi - lo < 10)
         {
             double mid = (hi + lo) / 2;

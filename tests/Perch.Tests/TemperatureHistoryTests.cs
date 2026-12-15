@@ -5,7 +5,7 @@ using Xunit;
 namespace Perch.Tests;
 
 /// <summary>The overlay temperature row's graph: the readings it keeps, the line for the row's sensor, and its
-/// vertical range (with room for the flames past the fire threshold).</summary>
+/// vertical range.</summary>
 public sealed class TemperatureHistoryTests
 {
     private static readonly DateTime T0 = new(2026, 12, 14, 9, 0, 0, DateTimeKind.Utc);
@@ -49,12 +49,11 @@ public sealed class TemperatureHistoryTests
     }
 
     [Fact]
-    public void The_range_pads_keeps_ten_degrees_and_makes_room_for_flames()
+    public void The_range_pads_and_keeps_ten_degrees()
     {
         Assert.Equal((68, 84), TemperatureHistory.Range([70, 75, 82]));
         Assert.Equal((70, 80), TemperatureHistory.Range([74.6, 75.2]));         // steady: at least 10° tall
-        Assert.Equal((80, 102), TemperatureHistory.Range([82, 94], fireAt: 90)); // past the threshold: 6° more on top
-        Assert.Equal((80, 96), TemperatureHistory.Range([82, 94], fireAt: 95));  // not reached: no extra room
+        Assert.Equal((80, 96), TemperatureHistory.Range([82, 94]));
         Assert.Equal((30, 100), TemperatureHistory.Range([]));
     }
 }

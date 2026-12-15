@@ -174,8 +174,8 @@ over minutes, the flame flicker on screen, and the Settings preview.
 | 1 | Overlay with System metrics on | A chip beside CPU/RAM | Bars run full width; a third row **TEMP** with a graph and "SoC 82°" at the right. From the second reading the line spans the whole row, its points spreading out wide and tightening as readings arrive; after 10 minutes (120 readings) the oldest drop off the left |
 | 2 | Hover / click / right-click the row | Same on the chip | Sensor tooltip (+ weather) / Resource monitor / "Temperature row shows ▸", "Show sensors ▸" |
 | 3 | Pick **Disk** from "Temperature row shows" | n/a | The graph redraws from the disk's own past readings at once, not from empty |
-| 4 | Run a long build (`dotnet build perch.slnx --no-incremental` a few times) until the hottest sensor passes 90 °C | n/a | The part of the line past 90 glows and grows flickering flames; the reading turns red |
+| 4 | Run a long build (`dotnet build perch.slnx --no-incremental` a few times) until the hottest sensor passes 90 °C | n/a | Flames flicker behind the **TEMP** caption, which turns bright over them; the line itself stays plain; the reading turns red. They go out when it drops back under 90 |
 | 5 | Settings → search "fire" | n/a | **Temperature on fire** (toggle) and **Fire threshold (°C)** (stepper). Lower the threshold to 80: the flames follow at once on the overlay and in the preview |
-| 6 | Turn **Temperature on fire** off, or Quiet mode on | n/a | The line stays, the flames go |
+| 6 | Turn **Temperature on fire** off, or Quiet mode on | n/a | The caption's flames go; the caption is muted again |
 | 7 | Windows → Accessibility → Visual effects → Animation effects off | n/a | Flames hold still (no flicker) |
 | 8 | Turn **Temperature** off | n/a | The row goes and the strip shrinks back to CPU and RAM |

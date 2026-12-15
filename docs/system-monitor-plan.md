@@ -363,11 +363,15 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
   (wide gradations at first, tightening until the 120-reading window is full, then the oldest drop off the left). The
   line and fill are built once per change of data or size, never while painting. The 5-second sampler only runs while the
   row (or the bird, or the monitor) wants it, so the history covers the time it has been on screen.
-- **Temperature on fire** (playful, Whimsy, default on) + **Fire threshold (°C)** (stepper, default 90): where the line
-  is at or past the threshold it glows and grows flickering flames (red-orange edge, orange body, yellow core; new fixed
-  hues `FixedColors.FlameOuter/Mid/Core`, since fire is fire under every theme). Drawn from ellipses and lines, no
-  geometry per frame; flickers on the per-frame timer and holds still under reduced motion. The graph gets 6° more
-  headroom when the threshold is reached. Paint bench unchanged (214 KB/frame before and after).
+- **Temperature on fire** (playful, Whimsy, default on) + **Fire threshold (°C)** (stepper, default 90): while the
+  row's reading is at or past the threshold, a bed of flickering flames burns behind the **TEMP** caption (seven
+  tongues, tallest in the middle, over a soft glow; red-orange edge, orange body, yellow core from the fixed hues
+  `FixedColors.FlameOuter/Mid/Core`, since fire is fire under every theme), and the caption turns to the foreground
+  colour over a background-coloured shadow. The first cut burned on the line itself; the user found it hid the readings,
+  so it moved behind the caption. Ellipses only, no geometry per frame; holds still under reduced motion.
+- **Next, being explored:** the graph itself drawn as fire: each column's colour from its height, neighbours blended,
+  the top edge moving like flame. Three styles (Embers, Wisps, Heat map) are mocked live in a design artifact,
+  https://claude.ai/artifact/FL2QTtQRuxs57z44jgVZsm, to settle the look before it's built.
 - **Live tab, "+N more", delete a recording:** see Follow-ups and SM2.
 
 ### Deferred: R6 elevated helper

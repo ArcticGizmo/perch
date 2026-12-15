@@ -10,8 +10,8 @@ namespace Perch.Avalonia.Views;
 
 // The temperature row on the system metrics strip (docs/system-monitor-plan.md, the feedback round after SM6; it was a
 // chip beside the bars in SM1): under CPU and RAM, a "TEMP" caption, the last ten minutes as a graph, and the sensor's
-// short label and reading at the right, tinted by heat level. Where the line runs past the fire threshold it burns
-// (playful). Hover lists every sensor; click opens the Resource monitor; right-click picks the row's sensor or hides
+// short label and reading at the right, tinted by heat level. While the reading is past the fire threshold, flames burn
+// behind the TEMP caption (playful). Hover lists every sensor; click opens the Resource monitor; right-click picks the row's sensor or hides
 // one. Every derived value (visible list, the row's reading and texts, the series and its geometry) is computed when
 // data, preferences or size change, never in Render: paint only draws the cached line and the flames.
 public partial class OverlayCanvas
@@ -69,7 +69,7 @@ public partial class OverlayCanvas
         InvalidateVisual();
     }
 
-    /// <summary>The graph burns past this many °C; null puts the fire out (the setting off, or Quiet mode).</summary>
+    /// <summary>The TEMP caption burns at or past this many °C; null puts the fire out (the setting off, or Quiet mode).</summary>
     public void SetTemperatureFire(double? celsius)
     {
         if (_fireAt == celsius) return;
@@ -105,7 +105,7 @@ public partial class OverlayCanvas
             _chipLabelText = ThermalZones.ShortLabel(t, _sensorLabels);
         }
         _tempSeries = _tempHistory.Series(_chipSensorId, _hiddenSensors);
-        _tempRange = TemperatureHistory.Range(_tempSeries, _fireAt);
+        _tempRange = TemperatureHistory.Range(_tempSeries);
         _tempSeriesVersion++;
         var birdLevel = _showHeatBadge ? HeatWhimsy.BirdLevel(_visibleTemps) : null;
         var badge = HeatWhimsy.BirdBadge(birdLevel);
@@ -171,7 +171,15 @@ public partial class OverlayCanvas
         if (washAlpha > 0) OverlayDraw.Panel(ctx, row, OverlayDraw.Brush(color, washAlpha), null, 5);
 
         double midY = top + TempRowH / 2;
-        OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, MutedBrush), HorizPad, midY);
+        if (_fireAt is { } fire && t.Celsius >= fire)
+        {
+            // Burning: flames behind the caption, which turns to the foreground colour over a background-coloured
+            // shadow so it stays legible on any theme.
+            DrawCaptionFire(ctx, new Rect(HorizPad - 3, top + 1, 38, TempRowH - 1), t.Celsius, fire);
+            OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, OverlayDraw.Brush(BgColor, 0.85), FontWeight.SemiBold), HorizPad + 0.8, midY + 0.8);
+            OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, OverlayDraw.Brush(Palette.Fg), FontWeight.SemiBold), HorizPad, midY);
+        }
+        else OverlayDraw.TextLeftMid(ctx, OverlayDraw.Text("TEMP", 10, MutedBrush), HorizPad, midY);
 
         // Reading at the right, the sensor's short label just before it.
         double right = width - HorizPad;
@@ -198,7 +206,6 @@ public partial class OverlayCanvas
         if (_tempGeometryVersion != _tempSeriesVersion || _tempGeometryRect != r) BuildTemperatureGeometry(r);
         ctx.DrawGeometry(OverlayDraw.Brush(color, 0.16), null, _tempArea!);
         ctx.DrawGeometry(null, OverlayDraw.Pen(OverlayDraw.Brush(color), 1.4, lineJoin: PenLineJoin.Round), _tempLine!);
-        if (_fireAt is { } fire) DrawFlames(ctx, r, fire);
     }
 
     private Point TempPoint(Rect r, int i)
@@ -237,39 +244,32 @@ public partial class OverlayCanvas
         _tempGeometryVersion = _tempSeriesVersion;
     }
 
-    // Fire (playful): the stretch of line past the threshold glows and grows flames, each a red-orange tongue with a
-    // yellow core flickering on its own phase. Drawn from ellipses and lines (no geometry per frame). Flickers on the
-    // per-frame timer; under reduced motion the flames hold still.
-    private void DrawFlames(DrawingContext ctx, Rect r, double fireAt)
+    // Fire (playful): while the reading is at or past the threshold, a bed of flames burns behind the TEMP caption
+    // (not on the line, where it hid the readings): tongues across the caption, tallest in the middle and taller the
+    // further past the threshold, each a red-orange body round an orange then yellow core, flickering on its own phase.
+    // Ellipses only, no geometry per frame. Flickers on the per-frame timer; under reduced motion it holds still.
+    private const int CaptionFlames = 7;
+
+    private void DrawCaptionFire(DrawingContext ctx, Rect band, double reading, double fireAt)
     {
-        bool any = false;
         double t = Pulse.ReduceMotion ? 0 : Environment.TickCount64 / 1000.0;
+        double heat = Math.Clamp(0.55 + (reading - fireAt) / 10, 0.55, 1);
         Color outer = Palette.FlameOuter, mid = Palette.FlameMid, core = Palette.FlameCore;
-        var glow = OverlayDraw.Pen(OverlayDraw.Brush(mid, 0.45), 4, lineCap: PenLineCap.Round);
-        var hot = OverlayDraw.Pen(OverlayDraw.Brush(outer), 1.6, lineCap: PenLineCap.Round);
-        double lastFlameX = double.NegativeInfinity;
-        for (int i = 0; i < _tempSeries.Count; i++)
+        double step = band.Width / CaptionFlames;
+        // A soft glow under the tongues so they read as one bed of fire, not a row of candles.
+        OverlayDraw.Panel(ctx, new Rect(band.Left, band.Bottom - band.Height * 0.4, band.Width, band.Height * 0.4),
+            OverlayDraw.Brush(outer, 0.22 * heat), null, 4);
+        for (int i = 0; i < CaptionFlames; i++)
         {
-            if (_tempSeries[i] < fireAt) continue;
-            any = true;
-            var p = TempPoint(r, i);
-            if (i > 0 && _tempSeries[i - 1] >= fireAt)
-            {
-                var q = TempPoint(r, i - 1);
-                ctx.DrawLine(glow, q, p);
-                ctx.DrawLine(hot, q, p);
-            }
-            if (p.X - lastFlameX < 3.5) continue;   // a tongue every few pixels, not one per reading
-            lastFlameX = p.X;
-            // Hotter readings burn taller; each tongue flickers on its own phase.
-            double heat = Math.Clamp((_tempSeries[i] - fireAt) / 10 + 0.5, 0.5, 1.2);
-            double flicker = Pulse.ReduceMotion ? 0.7 : 0.55 + 0.3 * Math.Sin(t * 11 + i * 1.7) + 0.15 * Math.Sin(t * 23 + i * 0.6);
-            double h = (6 + 7 * flicker) * heat, w = 2.6 + 0.9 * heat;
-            ctx.DrawEllipse(OverlayDraw.Brush(outer, 0.85), null, new Point(p.X, p.Y - h * 0.45), w, h * 0.55);
-            ctx.DrawEllipse(OverlayDraw.Brush(mid, 0.9), null, new Point(p.X, p.Y - h * 0.3), w * 0.7, h * 0.38);
-            ctx.DrawEllipse(OverlayDraw.Brush(core), null, new Point(p.X, p.Y - h * 0.15), w * 0.4, h * 0.22);
+            double x = band.Left + step * (i + 0.5);
+            double mound = 0.45 + 0.55 * Math.Sin(Math.PI * (i + 0.5) / CaptionFlames);   // lower at the ends
+            double flicker = Pulse.ReduceMotion ? 0.7 : 0.55 + 0.3 * Math.Sin(t * 9 + i * 1.9) + 0.15 * Math.Sin(t * 19 + i * 0.7);
+            double h = band.Height * heat * mound * (0.6 + 0.4 * flicker), w = step * 0.7;
+            ctx.DrawEllipse(OverlayDraw.Brush(outer, 0.75), null, new Point(x, band.Bottom - h * 0.45), w, h * 0.55);
+            ctx.DrawEllipse(OverlayDraw.Brush(mid, 0.8), null, new Point(x, band.Bottom - h * 0.3), w * 0.72, h * 0.38);
+            ctx.DrawEllipse(OverlayDraw.Brush(core, 0.85), null, new Point(x, band.Bottom - h * 0.15), w * 0.42, h * 0.22);
         }
-        if (any && !Pulse.ReduceMotion) _anySpinnerThisFrame = true;
+        if (!Pulse.ReduceMotion) _anySpinnerThisFrame = true;
     }
 
     private bool HitTestTempChip(Point p) =>
