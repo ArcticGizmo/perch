@@ -58,6 +58,25 @@ public sealed class LiveSummaryTests
     }
 
     [Fact]
+    public void Idle_sessions_always_get_a_row_and_the_rest_wait_behind_more()
+    {
+        var b = new RecordingBuilder(totalRam: 64 * GB);
+        // Fourteen busier applications (distinct names, so distinct groups) and one idle Claude session.
+        var apps = Enumerable.Range(0, 14).Select(i => b.Proc(100 + i, 1, $"app{i}.exe")).ToArray();
+        int claude = b.Proc(500, 1, "claude.exe");
+        b.Session(500, "perch");
+        b.Repeat(3, _ => b.Tick(20, 30 * GB,
+            [.. apps.Select((id, i) => (id, 1.0 + i, (long)(1 + i) * GB)), (claude, 0.0, 250 * MB)]));
+
+        var s = LiveSummary.Build(b.Analyse())!;
+        Assert.Equal(LiveSummary.MaxRows + 1, s.Groups.Count);                 // the top 12, then the session
+        Assert.Equal("Session · perch", s.Groups[^1].Group.Label);
+        Assert.Equal(2, s.MoreGroups.Count);                                    // the two smallest apps
+        Assert.DoesNotContain(s.MoreGroups, g => g.Group.Kind == ResourceGroupKind.Session);
+        Assert.Equal(["app1", "app0"], s.MoreGroups.Select(g => g.Group.Label.ToLowerInvariant()));
+    }
+
+    [Fact]
     public void Memory_pressure_names_the_largest_memory_user()
     {
         var b = new RecordingBuilder(totalRam: 16 * GB);

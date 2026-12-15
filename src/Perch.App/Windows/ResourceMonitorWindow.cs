@@ -324,7 +324,7 @@ internal sealed class ResourceMonitorWindow : Window
 
     private void MaybeReadVm(LiveSummary summary)
     {
-        bool vmShown = summary.Groups.Any(g => g.Procs.Any(p => LinuxVm.IsVmProcess(p.Proc.Name)));
+        bool vmShown = summary.Groups.Concat(summary.MoreGroups).Any(g => g.Procs.Any(p => LinuxVm.IsVmProcess(p.Proc.Name)));
         if (!vmShown)
         {
             _vm = null;

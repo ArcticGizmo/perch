@@ -66,6 +66,10 @@ public sealed record LiveSummary(
     /// <summary>Installed RAM and the GPU's share of it, when the sensors could read them (null otherwise).</summary>
     public MemoryLayout? Layout { get; init; }
 
+    /// <summary>The applications past <see cref="MaxRows"/> that aren't Claude sessions, in the same order: behind the
+    /// list's "+N more".</summary>
+    public IReadOnlyList<LiveGroupRow> MoreGroups { get; init; } = [];
+
     /// <summary>GPU use by process id at the newest sensor read (empty without GPU detail).</summary>
     public IReadOnlyDictionary<int, GpuProcessUsage> GpuByPid { get; init; } = new Dictionary<int, GpuProcessUsage>();
 
@@ -109,29 +113,35 @@ public sealed record LiveSummary(
         int k = Math.Min(VerdictTicks, ticks.Count);
         double AvgCpu(string key) => series.TryGetValue(key, out var e) ? e.cpu.TakeLast(k).Average() : 0;
 
-        var rows = breakdown
+        // The busiest MaxRows by share of CPU or memory, plus every Claude session however idle (an idle session is a
+        // few hundred MB at 0% and would otherwise never make the cut: sessions are what Perch is about); the rest
+        // wait behind "+N more".
+        var ranked = breakdown
             .Select(b => (b, avgCpu: AvgCpu(b.Group.Key)))
             .OrderByDescending(x => Math.Max(x.avgCpu / 100.0, total > 0 ? (double)x.b.Memory / total : 0))
             .ThenBy(x => x.b.Group.Label, StringComparer.OrdinalIgnoreCase)
-            .Take(MaxRows)
-            .Select(x =>
-            {
-                var e = series[x.b.Group.Key];
-                long gpuMem = 0;
-                double gpuPct = 0;
-                if (sensors is not null)
-                    foreach (var p in x.b.Procs)
-                        if (sensors.GpuProcesses.TryGetValue(p.Proc.Pid, out var gpu))
-                        {
-                            gpuMem += gpu.CommittedBytes;
-                            gpuPct = Math.Min(100, gpuPct + gpu.UtilizationPercent);
-                        }
-                return new LiveGroupRow(x.b.Group, x.b.Cpu, x.b.Memory, e.cpu, e.mem, x.b.Procs)
-                {
-                    GpuMemory = gpuMem, GpuPercent = gpuPct, Vm = VmOf(x.b, vm),
-                };
-            })
+            .Select((x, rank) => (x.b, rank))
             .ToList();
+        bool Shown((BreakdownGroup b, int rank) x) => x.rank < MaxRows || x.b.Group.Kind == ResourceGroupKind.Session;
+        LiveGroupRow ToRow(BreakdownGroup b)
+        {
+            var e = series[b.Group.Key];
+            long gpuMem = 0;
+            double gpuPct = 0;
+            if (sensors is not null)
+                foreach (var p in b.Procs)
+                    if (sensors.GpuProcesses.TryGetValue(p.Proc.Pid, out var gpu))
+                    {
+                        gpuMem += gpu.CommittedBytes;
+                        gpuPct = Math.Min(100, gpuPct + gpu.UtilizationPercent);
+                    }
+            return new LiveGroupRow(b.Group, b.Cpu, b.Memory, e.cpu, e.mem, b.Procs)
+            {
+                GpuMemory = gpuMem, GpuPercent = gpuPct, Vm = VmOf(b, vm),
+            };
+        }
+        var rows = ranked.Where(Shown).Select(x => ToRow(x.b)).ToList();
+        var moreRows = ranked.Where(x => !Shown(x)).Select(x => ToRow(x.b)).ToList();
 
         double cpuNow = ticks.TakeLast(k).Average(t => t.Cpu);
         var verdict = BuildVerdict(breakdown, AvgCpu, cpuNow, last.RamUsed, total);
@@ -154,6 +164,7 @@ public sealed record LiveSummary(
             verdict, MemoryBar(breakdown, last, total, layout), rows)
         {
             Layout = layout,
+            MoreGroups = moreRows,
             GpuByPid = sensors?.GpuProcesses ?? new Dictionary<int, GpuProcessUsage>(),
         };
     }

@@ -378,6 +378,11 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
   edge is rebuilt each frame on the per-frame timer while it burns, and holds still under reduced motion. Paint bench
   with a burning graph: 214 KB/frame, unchanged.
 - **Live tab, "+N more", delete a recording:** see Follow-ups and SM2.
+- **Claude sessions always listed.** "What's using it now" showed only the top 12 groups by CPU or memory share, so an
+  idle session (~250 MB at 0%) never made the cut on a busy machine and looked unattributed. Sessions now always get a
+  row (after the top 12, in rank order), and the remaining groups wait behind "+N more applications"
+  (`LiveSummary.MoreGroups`). The render harness tags its live run with this machine's real session files.
+- **Upright emoji** in the italic kitchen quips and forecast line (`SensorsPanel.ItalicWithUprightEmoji`).
 
 ### Deferred: R6 elevated helper
 

@@ -182,3 +182,10 @@ over minutes, the flame flicker on screen, and the Settings preview.
 
 Feedback round 2: the flames behind **TEMP** and the bird's heat badges are gone (Settings → search "heat" no longer
 finds **Perch feels the heat**; the bird is plain however hot it gets), and the burning edge moves far less.
+
+Feedback round 3:
+
+| # | Do this | Before | After (branch) |
+|---|---|---|---|
+| 1 | Live, with a few idle Claude sessions open and a busy machine | Sessions missing from "What's using it now" | Each session has a "Session · <folder>" row (after the busiest 12); "+N more applications" at the bottom opens the rest and **Show fewer** closes them |
+| 2 | Sensor column with the kitchen thermometer and weather report on | Emoji slanted with the italic text | Text italic, emoji upright |

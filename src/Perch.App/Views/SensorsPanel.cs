@@ -82,11 +82,14 @@ internal sealed class SensorsPanel : StackPanel
         var all = ThermalZones.Visible(_latest.Temperatures);
         var shown = all.Where(r => !_settings.HiddenSensors.Contains(r.Id)).ToList();
         if (_effective().WeatherReport && HeatWhimsy.Forecast(shown, _settings.SensorLabels, _cpu, _memoryFraction) is { } forecast)
-            Children.Add(new TextBlock
-            {
-                Text = "🌤  " + forecast, FontSize = 12, FontStyle = FontStyle.Italic, Foreground = Palette.FgBrush,
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
-            });
+        {
+            var line = ItalicWithUprightEmoji("🌤  " + forecast);
+            line.FontSize = 12;
+            line.Foreground = Palette.FgBrush;
+            line.TextWrapping = TextWrapping.Wrap;
+            line.Margin = new Thickness(0, 0, 0, 8);
+            Children.Add(line);
+        }
         if (all.Count == 0)
         {
             Children.Add(Note(_latest.AtUtc == DateTime.MinValue
@@ -183,7 +186,7 @@ internal sealed class SensorsPanel : StackPanel
                     Children =
                     {
                         label,
-                        new TextBlock { Text = quip, FontSize = 11, FontStyle = FontStyle.Italic, Foreground = Palette.MutedBrush },
+                        Quip(quip),
                     },
                 };
         }
@@ -299,5 +302,41 @@ internal sealed class SensorsPanel : StackPanel
             var shifted = _values.Select(v => v - lo).ToList();
             LiveSummaryView.Sparkline(ctx, new Rect(Bounds.Size), shifted, hi - lo, color, fill: false);
         }
+    }
+
+    private static TextBlock Quip(string quip)
+    {
+        var t = ItalicWithUprightEmoji(quip);
+        t.FontSize = 11;
+        t.Foreground = Palette.MutedBrush;
+        return t;
+    }
+
+    // Italic text whose emoji stay upright: a slanted emoji glyph looks broken. Consecutive emoji code points (with
+    // their variation selectors and joiners) go in one upright run, the rest in italic runs.
+    internal static TextBlock ItalicWithUprightEmoji(string text)
+    {
+        var block = new TextBlock { Inlines = new global::Avalonia.Controls.Documents.InlineCollection() };
+        var run = new System.Text.StringBuilder();
+        bool? runEmoji = null;
+        void Flush()
+        {
+            if (run.Length == 0) return;
+            block.Inlines!.Add(new global::Avalonia.Controls.Documents.Run(run.ToString())
+            {
+                FontStyle = runEmoji == true ? FontStyle.Normal : FontStyle.Italic,
+            });
+            run.Clear();
+        }
+        foreach (var rune in text.EnumerateRunes())
+        {
+            int v = rune.Value;
+            bool emoji = v >= 0x1F000 || v is >= 0x2600 and <= 0x27BF or >= 0x2B00 and <= 0x2BFF or 0xFE0F or 0x200D;
+            if (runEmoji is { } was && was != emoji) Flush();
+            runEmoji = emoji;
+            run.Append(rune.ToString());
+        }
+        Flush();
+        return block;
     }
 }

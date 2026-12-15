@@ -889,6 +889,8 @@ internal static class HeadlessRenderer
                        Environment.ProcessId, TimeSpan.FromSeconds(1)) { ManualTicks = true, KeepAllProcesses = true })
             {
                 live.RecordWritten += liveRecording.Add;
+                // This machine's running Claude sessions, as the app's session scan would tag them.
+                live.SetSessions(LiveSessionTags());
                 live.Start();
                 for (int i = 0; i < 3; i++)
                 {
@@ -2061,6 +2063,31 @@ internal static class HeadlessRenderer
         }
         if (SampleData.Sessions().Any(s => s.IsDesktop))
             c.SetOriginIcon(OverlayCanvas.DesktopOriginKey, provider.GetIconFile("Claude", null, null, 32));    }
+
+    // ~/.claude/sessions/{pid}.json: pid, session id and folder, labelled by the folder's name.
+    private static SessionTag[] LiveSessionTags()
+    {
+        var tags = new List<SessionTag>();
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "sessions");
+            foreach (var file in Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json") : [])
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+                    var root = doc.RootElement;
+                    if (!root.TryGetProperty("pid", out var pid) || !pid.TryGetInt32(out var p)) continue;
+                    string id = root.TryGetProperty("sessionId", out var sid) ? sid.GetString() ?? "" : "";
+                    string cwd = root.TryGetProperty("cwd", out var c) ? c.GetString() ?? "" : "";
+                    tags.Add(new SessionTag(p, id, Path.GetFileName(cwd.TrimEnd('\\', '/')), cwd, null));
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return tags.ToArray();
+    }
 
     private static void RenderResourceWindow(string outDir)
     {

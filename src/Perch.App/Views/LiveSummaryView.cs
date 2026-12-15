@@ -25,6 +25,7 @@ internal sealed class LiveSummaryView : Control
     // Lists opened past their first rows by a click on "+N more" (keys: "procs:<group>", "containers:<group>").
     private readonly HashSet<string> _showAll = new();
     private const string MoreKey = "more:";
+    private const string MoreGroupsKey = "groups";
     private readonly List<(Rect hit, string key)> _rowHits = new();
     private readonly List<(Rect hit, ResourceProc proc)> _procHits = new();
 
@@ -372,10 +373,13 @@ internal sealed class LiveSummaryView : Control
 
         double rowH = OverlayDraw.Text("Ag", Size, Palette.FgBrush).Height + 14;
         double procH = OverlayDraw.Text("Ag", SmallSize, Palette.FgBrush).Height + 6;
-        double cpuMax = Math.Max(25, s.Groups.Max(g => g.CpuSeries.Count > 0 ? g.CpuSeries.Max() : 0));
-        long memMax = Math.Max(1, s.Groups.Max(g => g.MemorySeries.Count > 0 ? g.MemorySeries.Max() : 0));
+        // The busiest groups and every Claude session; the rest behind "+N more applications".
+        bool allGroups = _showAll.Contains(MoreGroupsKey);
+        var groups = allGroups ? s.Groups.Concat(s.MoreGroups).ToList() : s.Groups;
+        double cpuMax = Math.Max(25, groups.Max(g => g.CpuSeries.Count > 0 ? g.CpuSeries.Max() : 0));
+        long memMax = Math.Max(1, groups.Max(g => g.MemorySeries.Count > 0 ? g.MemorySeries.Max() : 0));
 
-        foreach (var g in s.Groups)
+        foreach (var g in groups)
         {
             var row = new Rect(0, y, width, rowH);
             bool open = _expanded.Contains(g.Group.Key);
@@ -437,6 +441,8 @@ internal sealed class LiveSummaryView : Control
                     _colorIndex.ContainsKey(g.Group.Key) ? GroupColor(g.Group.Key) : Palette.Accent);
             y += 4;
         }
+        if (s.MoreGroups.Count > 0)
+            y = MoreRow(ctx, MoreGroupsKey, allGroups ? "Show fewer" : $"+{s.MoreGroups.Count} more applications", y, width, rowH, Pad + 14);
         return y;
     }
 
