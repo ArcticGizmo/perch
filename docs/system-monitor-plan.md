@@ -369,9 +369,18 @@ Built (checkpoint 6). Opening the **Docker / WSL** row on the Summary shows what
   `FixedColors.FlameOuter/Mid/Core`, since fire is fire under every theme), and the caption turns to the foreground
   colour over a background-coloured shadow. The first cut burned on the line itself; the user found it hid the readings,
   so it moved behind the caption. Ellipses only, no geometry per frame; holds still under reduced motion.
-- **Next, being explored:** the graph itself drawn as fire: each column's colour from its height, neighbours blended,
-  the top edge moving like flame. Three styles (Embers, Wisps, Heat map) are mocked live in a design artifact,
-  https://claude.ai/artifact/FL2QTtQRuxs57z44jgVZsm, to settle the look before it's built.
+- **The graph as a bed of heat** (style C, "Heat map", picked by the user from the three mocked in
+  https://claude.ai/artifact/FL2QTtQRuxs57z44jgVZsm): each pixel column is filled up to its reading, coloured by height
+  through the theme's own heat hues (cool → normal → warm → hot, blended between 40, 62, 80 and 92 °C, so a given
+  temperature is always the same colour and an idle machine stays cool all the way up), strongest at the top and fading
+  towards the bottom, under an edge in the same colours. Readings blend with their neighbours (`TemperatureHistory.Smooth`,
+  1 4 6 4 1) and ease between columns (`Columns`); the range leaves a 6° bed below the coolest reading. Built once per
+  reading or size change, so a graph that isn't burning never repaints on its own.
+- **Burning** (playful, while the newest reading is at or past the threshold): the edge licks (`FireEdge.Lift`, harder
+  the hotter the column), flame tips drift along the stretch past the threshold (`FireEdge.Tongue`, up to 4 px) and
+  sparks rise from it (a fixed pool of 40, so no per-frame allocation for them); the range gains 5° of headroom. The
+  edge is rebuilt each frame on the per-frame timer while it burns, and holds still under reduced motion. Paint bench
+  with a burning graph: 214 KB/frame, unchanged.
 - **Live tab, "+N more", delete a recording:** see Follow-ups and SM2.
 
 ### Deferred: R6 elevated helper

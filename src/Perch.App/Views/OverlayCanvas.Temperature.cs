@@ -9,8 +9,9 @@ using Perch.Platform;
 namespace Perch.Avalonia.Views;
 
 // The temperature row on the system metrics strip (docs/system-monitor-plan.md, the feedback round after SM6; it was a
-// chip beside the bars in SM1): under CPU and RAM, a "TEMP" caption, the last ten minutes as a graph, and the sensor's
-// short label and reading at the right, tinted by heat level. While the reading is past the fire threshold, flames burn
+// chip beside the bars in SM1): under CPU and RAM, a "TEMP" caption, the last ten minutes as a bed of heat coloured by
+// height (and burning past the fire threshold), and the sensor's short label and reading at the right, tinted by heat
+// level. While the reading is past the fire threshold, flames burn
 // behind the TEMP caption (playful). Hover lists every sensor; click opens the Resource monitor; right-click picks the row's sensor or hides
 // one. Every derived value (visible list, the row's reading and texts, the series and its geometry) is computed when
 // data, preferences or size change, never in Render: paint only draws the cached line and the flames.
@@ -30,14 +31,30 @@ public partial class OverlayCanvas
     private Rect _tempChipRect;
     private bool _hoveredTempChip;
 
-    // The graph: readings kept for ten minutes, the row's series, and its line built once per change of data or size.
+    // The graph: readings kept for ten minutes, the row's series (and its neighbour-blended copy), and its fill, edge
+    // and the reading at each pixel column, built once per change of data or size.
     private readonly TemperatureHistory _tempHistory = new();
     private IReadOnlyList<double> _tempSeries = [];
+    private double[] _tempSmoothed = [];
+    private double[] _tempCols = [], _tempTops = [];
     private double? _fireAt;
+    private bool _tempBurning;
     private StreamGeometry? _tempLine, _tempArea;
+    private LinearGradientBrush? _tempFill;
+    private IPen? _tempEdgePen;
     private Rect _tempGeometryRect;
     private int _tempSeriesVersion, _tempGeometryVersion = -1;
     private (double Low, double High) _tempRange;
+
+    // Sparks off the burning stretch: a fixed pool, so a burning frame allocates nothing for them.
+    private struct Spark
+    {
+        public double X, Y, Vx, Vy, Life, Ttl, R, Seed;
+        public Color Color;
+    }
+    private readonly Spark[] _sparks = new Spark[40];
+    private int _sparkCount;
+    private long _fireLastTick;
 
     // SM4 whimsy: the bird's heat badge (computed with the readings, never in Render) and the forecast in the tooltip.
     private bool _showHeatBadge = true, _showWeather = true;
@@ -105,7 +122,11 @@ public partial class OverlayCanvas
             _chipLabelText = ThermalZones.ShortLabel(t, _sensorLabels);
         }
         _tempSeries = _tempHistory.Series(_chipSensorId, _hiddenSensors);
-        _tempRange = TemperatureHistory.Range(_tempSeries);
+        _tempSmoothed = TemperatureHistory.Smooth(_tempSeries);
+        // The graph burns while the newest reading is at or past the threshold (the same test as the caption's fire).
+        _tempBurning = _fireAt is { } fire && _tempSeries.Count > 1 && _tempSeries[^1] >= fire;
+        if (!_tempBurning) { _sparkCount = 0; _fireLastTick = 0; }
+        _tempRange = TemperatureHistory.Range(_tempSeries, flameRoom: _tempBurning);
         _tempSeriesVersion++;
         var birdLevel = _showHeatBadge ? HeatWhimsy.BirdLevel(_visibleTemps) : null;
         var badge = HeatWhimsy.BirdBadge(birdLevel);
@@ -193,55 +214,148 @@ public partial class OverlayCanvas
         DrawTemperatureGraph(ctx, graph, color);
     }
 
-    // The line over a faint fill, its geometry cached until the series or the rectangle changes.
+    // The graph's colour at a temperature: the theme's own heat hues (cool, normal, warm, hot) blended between anchor
+    // temperatures, so the fill shades from one into the next up its height. A given temperature is always the same
+    // colour, so an idle machine's graph stays cool all the way up.
+    private static Color HeatAt(double celsius)
+    {
+        Color cool = Palette.Idle, normal = RunningColor, warm = WarnColor, hot = ApiErrorColor;
+        if (celsius <= 40) return cool;
+        if (celsius <= 62) return Palette.Blend(cool, normal, (float)((celsius - 40) / 22));
+        if (celsius <= 80) return Palette.Blend(normal, warm, (float)((celsius - 62) / 18));
+        if (celsius <= 92) return Palette.Blend(warm, hot, (float)((celsius - 80) / 12));
+        return hot;
+    }
+
+    // The graph as a bed of heat (style "Heat map" from the design artifact): each pixel column filled up to its
+    // (neighbour-blended) reading, coloured by height through HeatAt, strongest at the top and fading towards the bottom,
+    // under an edge in the same colours. Built once per reading or size change and drawn as is, so a graph that isn't
+    // burning never repaints on its own. While it burns (playful) the edge licks, flame tips rise where the readings are
+    // past the threshold and sparks lift off them: the edge is rebuilt each frame then, on the per-frame timer, and holds
+    // still under reduced motion.
     private void DrawTemperatureGraph(DrawingContext ctx, Rect r, Color color)
     {
         if (r.Width < 20) return;
         if (_tempSeries.Count < 2)
         {
-            // One reading so far: a level tick where the line will start.
+            // One reading so far: a level tick where the graph will start.
             ctx.DrawLine(OverlayDraw.Pen(OverlayDraw.Brush(color, 0.6), 1.2), new Point(r.Right - 6, r.Y + r.Height / 2), new Point(r.Right, r.Y + r.Height / 2));
             return;
         }
         if (_tempGeometryVersion != _tempSeriesVersion || _tempGeometryRect != r) BuildTemperatureGeometry(r);
-        ctx.DrawGeometry(OverlayDraw.Brush(color, 0.16), null, _tempArea!);
-        ctx.DrawGeometry(null, OverlayDraw.Pen(OverlayDraw.Brush(color), 1.4, lineJoin: PenLineJoin.Round), _tempLine!);
+        if (_tempBurning && _fireAt is { } fire)
+        {
+            double seconds = Pulse.ReduceMotion ? 0 : Environment.TickCount64 / 1000.0;
+            var (area, line) = TemperatureEdge(r, seconds, fire);
+            ctx.DrawGeometry(_tempFill, null, area);
+            ctx.DrawGeometry(null, _tempEdgePen, line);
+            DrawSparks(ctx, r, fire);
+            if (!Pulse.ReduceMotion) _anySpinnerThisFrame = true;
+            return;
+        }
+        ctx.DrawGeometry(_tempFill, null, _tempArea!);
+        ctx.DrawGeometry(null, _tempEdgePen, _tempLine!);
     }
 
-    private Point TempPoint(Rect r, int i)
-    {
-        // Whatever has been read so far spans the whole width, oldest at the left and newest at the right, so the graph
-        // starts wide and tightens as readings arrive until the window is full (TemperatureHistory.Capacity), after
-        // which the oldest drops off the left.
-        double step = r.Width / Math.Max(1, _tempSeries.Count - 1);
-        double x = r.Left + i * step;
-        var (lo, hi) = _tempRange;
-        double y = r.Bottom - Math.Clamp((_tempSeries[i] - lo) / (hi - lo), 0, 1) * r.Height;
-        return new Point(x, y);
-    }
-
+    // The readings spread across the whole width (wide at first, tightening until the ten-minute window is full), the
+    // colour brushes for this rectangle's height, and the still edge.
     private void BuildTemperatureGeometry(Rect r)
     {
+        _tempCols = TemperatureHistory.Columns(_tempSmoothed, Math.Max(2, (int)Math.Round(r.Width) + 1));
+        _tempTops = new double[_tempCols.Length];
+        var (lo, hi) = _tempRange;
+        var fill = new GradientStops();
+        var edge = new GradientStops();
+        for (int k = 0; k <= 6; k++)
+        {
+            double f = k / 6.0;
+            var c = HeatAt(hi - (hi - lo) * f);
+            fill.Add(new GradientStop(Color.FromArgb((byte)Math.Round(255 * (0.95 - 0.7 * f)), c.R, c.G, c.B), f));
+            edge.Add(new GradientStop(c, f));
+        }
+        // Absolute points: the colour belongs to a height in the graph, whatever shape the fill has.
+        var start = new RelativePoint(r.Left, r.Top, RelativeUnit.Absolute);
+        var end = new RelativePoint(r.Left, r.Bottom, RelativeUnit.Absolute);
+        _tempFill = new LinearGradientBrush { StartPoint = start, EndPoint = end, GradientStops = fill };
+        _tempEdgePen = new Pen(new LinearGradientBrush { StartPoint = start, EndPoint = end, GradientStops = edge }, 1.3,
+            lineJoin: PenLineJoin.Round);
+        (_tempArea, _tempLine) = TemperatureEdge(r, 0, null);
+        _tempGeometryRect = r;
+        _tempGeometryVersion = _tempSeriesVersion;
+    }
+
+    // The fill and its edge from the per-column readings; with a fire threshold, lifted by FireEdge at this moment. The
+    // flames may lick a few pixels above the graph, into the row's padding.
+    private (StreamGeometry Area, StreamGeometry Line) TemperatureEdge(Rect r, double seconds, double? fireAt)
+    {
+        var (lo, hi) = _tempRange;
+        int n = _tempCols.Length;
+        double step = r.Width / (n - 1);
+        for (int x = 0; x < n; x++)
+        {
+            double v = _tempCols[x];
+            double y = r.Bottom - Math.Clamp((v - lo) / (hi - lo), 0, 1) * r.Height;
+            if (fireAt is { } f) y -= FireEdge.Lift(x * step, seconds, v, f);
+            _tempTops[x] = Math.Max(r.Top - 3, y);
+        }
         var line = new StreamGeometry();
         using (var g = line.Open())
         {
-            g.BeginFigure(TempPoint(r, 0), false);
-            for (int i = 1; i < _tempSeries.Count; i++) g.LineTo(TempPoint(r, i));
+            g.BeginFigure(new Point(r.Left, _tempTops[0]), false);
+            for (int x = 1; x < n; x++) g.LineTo(new Point(r.Left + x * step, _tempTops[x]));
             g.EndFigure(false);
         }
         var area = new StreamGeometry();
         using (var g = area.Open())
         {
-            var first = TempPoint(r, 0);
-            g.BeginFigure(new Point(first.X, r.Bottom), true);
-            for (int i = 0; i < _tempSeries.Count; i++) g.LineTo(TempPoint(r, i));
+            g.BeginFigure(new Point(r.Left, r.Bottom), true);
+            for (int x = 0; x < n; x++) g.LineTo(new Point(r.Left + x * step, _tempTops[x]));
             g.LineTo(new Point(r.Right, r.Bottom));
             g.EndFigure(true);
         }
-        _tempLine = line;
-        _tempArea = area;
-        _tempGeometryRect = r;
-        _tempGeometryVersion = _tempSeriesVersion;
+        return (area, line);
+    }
+
+    // Sparks rise from the columns at or past the threshold, drift and fade within the row.
+    private void DrawSparks(DrawingContext ctx, Rect r, double fireAt)
+    {
+        if (Pulse.ReduceMotion) { _sparkCount = 0; return; }
+        long now = Environment.TickCount64;
+        double dt = _fireLastTick == 0 ? 0 : Math.Min(0.1, (now - _fireLastTick) / 1000.0);
+        _fireLastTick = now;
+        var (lo, hi) = _tempRange;
+        int n = _tempCols.Length;
+        double step = r.Width / (n - 1);
+        var rng = Random.Shared;
+        int tries = (int)Math.Ceiling(n * dt * 0.6);
+        for (int k = 0; k < tries && _sparkCount < _sparks.Length; k++)
+        {
+            int x = rng.Next(n);
+            double v = _tempCols[x];
+            if (v < fireAt || rng.NextDouble() >= 0.35) continue;
+            _sparks[_sparkCount++] = new Spark
+            {
+                X = r.Left + x * step, Y = _tempTops[x],
+                Vx = (rng.NextDouble() - 0.5) * 3, Vy = -(6 + rng.NextDouble() * 9),
+                Ttl = 0.4 + rng.NextDouble() * 0.8, R = 0.5 + rng.NextDouble() * 0.9, Seed = rng.NextDouble() * 6,
+                Color = HeatAt(Math.Round(Math.Min(hi, v + 6))),   // whole degrees, so the brushes repeat
+            };
+        }
+        double ceiling = r.Top - 3;
+        for (int i = _sparkCount - 1; i >= 0; i--)
+        {
+            ref var sp = ref _sparks[i];
+            sp.Life += dt;
+            sp.X += (sp.Vx + Math.Sin(sp.Life * 7 + sp.Seed) * 2) * dt;
+            sp.Y += sp.Vy * dt;
+            if (sp.Life >= sp.Ttl || sp.Y < ceiling)
+            {
+                _sparks[i] = _sparks[--_sparkCount];
+                continue;
+            }
+            double life = 1 - sp.Life / sp.Ttl, radius = sp.R * (0.4 + 0.6 * life);
+            ctx.DrawEllipse(OverlayDraw.Brush(sp.Color, Math.Round(8.5 * life) / 10), null, new Point(sp.X, sp.Y), radius, radius);
+        }
     }
 
     // Fire (playful): while the reading is at or past the threshold, a bed of flames burns behind the TEMP caption
